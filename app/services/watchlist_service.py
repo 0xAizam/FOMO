@@ -101,7 +101,7 @@ async def refresh_watchlist(session: AsyncSession, settings: Settings,
             if alert_service and _is_moving(row):
                 moved += 1
                 await alert_service.create_provider_alert(session, {
-                    "type": "WATCHLIST_MOVE",
+                    "type": "GMGN_WATCHLIST_MOVE",
                     "chain": item.chain,
                     "address": item.address,
                     "symbol": row.get("symbol") or item.symbol,
@@ -113,7 +113,8 @@ async def refresh_watchlist(session: AsyncSession, settings: Settings,
                     "usdValue": row.get("volume_usd"),
                     "source": "watchlist",
                     "capturedAt": datetime.now(UTC).isoformat(),
-                })
+                    # one alert per token per hour, not one per 5-minute refresh
+                }, event_id=f"watch:{item.chain}:{item.address}:{datetime.now(UTC):%Y%m%d%H}")
         except Exception as exc:  # one dead token must not stop the sweep
             errors += 1
             LOGGER.warning("watchlist refresh failed %s/%s: %s",

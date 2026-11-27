@@ -31,7 +31,7 @@ class AlertService:
         await session.flush()
         await session.commit()  # release the write lock before any network call (Telegram)
         if self.notifier:
-            if payload.get("text") and alert_type.startswith("GMGN_"):
+            if payload.get("text") and (alert_type.startswith("GMGN_") or payload.get("address")):
                 if await self.notifier.send(format_token_alert(alert_type, payload), html=True):
                     alert.sent_at = datetime.now(UTC)
                 return alert
