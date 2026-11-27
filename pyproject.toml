@@ -34,4 +34,6 @@ ignore = ["E501", "E701", "B008", "B905"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
 testpaths = ["tests"]
