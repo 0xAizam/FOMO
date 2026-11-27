@@ -19,6 +19,7 @@ from typing import Any
 
 from app.config.settings import Settings
 from app.providers.gmgn import GmgnClient, GmgnProviderError
+from app.providers.public_markets import PublicMarkets
 from app.services.safety import evaluate, normalize_security
 
 LOGGER = logging.getLogger(__name__)
@@ -272,15 +273,36 @@ def overall_verdict(gate: dict[str, Any], holders: dict[str, Any] | None) -> dic
     return {"level": level, "label": labels[level], "reasons": reasons}
 
 
+async def resolve_token(address: str) -> dict[str, Any] | None:
+    """Fast chain/symbol lookup for any contract (DexScreener; costs no GMGN requests)."""
+    if address_kind(address) is None:
+        return None
+    public = PublicMarkets()
+    try:
+        return await public.find_token(address.strip())
+    finally:
+        await public.aclose()
+
+
+def _is_rate_limit(exc: Exception) -> bool:
+    return "rate limit" in str(exc).lower() or "queue is full" in str(exc).lower()
+
+
 async def _find_chain(client: GmgnClient, address: str, settings: Settings) -> tuple[str, dict[str, Any]]:
     kind = address_kind(address)
     if kind == "sol":
         return "sol", await client.token_info("sol", address)
+    candidates = [c for c in EVM_CHAINS if c in settings.gmgn_chain_list] or list(EVM_CHAINS)
+    found = await resolve_token(address)  # one free lookup instead of up to 4 GMGN calls
+    if found and found["chain"] in EVM_CHAINS:
+        candidates = [found["chain"]] + [c for c in candidates if c != found["chain"]]
     last: Exception | None = None
-    for chain in [c for c in EVM_CHAINS if c in settings.gmgn_chain_list] or list(EVM_CHAINS):
+    for chain in candidates:
         try:
             info = await client.token_info(chain, address)
         except GmgnProviderError as exc:
+            if _is_rate_limit(exc):
+                raise  # say "rate limit", not a misleading "token not found"
             last = exc
             continue
         if isinstance(info, dict) and (info.get("symbol") or info.get("name")):

@@ -1,9 +1,11 @@
 import pytest
 
 import app.providers.gmgn as _gmgn_module
+from app.providers.public_markets import PublicMarkets
 
-# Keep the real implementations so the limiter's own tests can use them.
+# Keep the real implementations so dedicated tests can use them.
 _REAL_RESERVE, _REAL_BAN = _gmgn_module._shared_reserve, _gmgn_module._shared_ban
+_REAL_FIND_TOKEN = PublicMarkets.find_token
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +18,16 @@ def _isolated_gmgn_rate_limit(monkeypatch, tmp_path):
     monkeypatch.setattr(gmgn, "_shared_ban", lambda seconds: None)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_network_lookups(monkeypatch):
+    """Contract lookups must not hit DexScreener from tests; override per test when needed."""
+
+    async def nothing(self, address):
+        return None
+
+    monkeypatch.setattr(PublicMarkets, "find_token", nothing)
+
+
 @pytest.fixture
 def real_limiter(monkeypatch, tmp_path):
     """The real cross-process limiter pointed at a temp file."""
@@ -23,3 +35,8 @@ def real_limiter(monkeypatch, tmp_path):
 
     monkeypatch.setattr(gmgn, "_RATE_FILE", tmp_path / "rate.json")
     return gmgn, _REAL_RESERVE, _REAL_BAN
+
+
+@pytest.fixture
+def real_find_token():
+    return _REAL_FIND_TOKEN

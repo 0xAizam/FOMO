@@ -112,6 +112,24 @@ class PublicMarkets:
             LOGGER.warning("public feed %s failed: %s", url, type(exc).__name__)
             return None
 
+    async def find_token(self, address: str) -> dict[str, Any] | None:
+        """Identify a contract (chain, symbol, name) from DexScreener - free, no GMGN quota."""
+        payload = await self._get(f"{DEXSCREENER_BASE}/latest/dex/tokens/{address}")
+        pairs = payload.get("pairs") if isinstance(payload, dict) else None
+        best: dict[str, Any] | None = None
+        best_liq = -1.0
+        for pair in pairs or []:
+            chain = DEXSCREENER_REVERSE.get(str(pair.get("chainId")))
+            base = pair.get("baseToken") or {}
+            if not chain or str(base.get("address", "")).lower() != address.lower():
+                continue
+            liquidity = _num((pair.get("liquidity") or {}).get("usd")) or 0.0
+            if liquidity > best_liq:
+                best_liq = liquidity
+                best = {"chain": chain, "address": base.get("address") or address,
+                        "symbol": base.get("symbol"), "name": base.get("name"), "liquidity_usd": liquidity}
+        return best
+
     async def gecko_trending(self, chain: str, limit: int = 20) -> list[dict[str, Any]]:
         network = GECKO_NETWORKS.get(chain)
         if not network:

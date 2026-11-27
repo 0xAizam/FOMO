@@ -516,6 +516,13 @@ async def watchlist_add(
     note: str | None = Query(None, max_length=500),
     session: AsyncSession = Depends(get_session),
 ):
+    if chain.lower() == "auto":
+        from app.services.inspector import resolve_token
+
+        found = await resolve_token(address)
+        if not found:
+            raise HTTPException(404, "Could not find that contract on any supported network.")
+        chain, symbol = found["chain"], symbol or found.get("symbol")
     item = await watchlist_service.add_token(session, chain, address, symbol, note)
     await session.commit()
     return _watchlist_dict(item)

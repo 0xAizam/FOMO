@@ -70,6 +70,8 @@ async def run() -> None:
     gmgn_client = GmgnClient(
         command=settings.gmgn_cli_command,
         request_timeout_seconds=settings.gmgn_request_timeout_seconds,
+        # background polling is slower than interactive lookups, so searches never wait in line
+        min_spacing_seconds=settings.gmgn_background_spacing_seconds,
     ) if settings.gmgn_enabled else None
     fomo_site = FomoSiteService(settings) if settings.fomo_site_enabled else None
     async with engine.begin() as connection:

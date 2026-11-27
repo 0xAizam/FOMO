@@ -306,7 +306,9 @@ async def save_snapshot(session: AsyncSession, key: str, payload: Any) -> None:
     else:
         row.payload = payload
         row.updated_at = now
-    await session.flush()
+    # Commit now: a long-lived write transaction (held while waiting on GMGN / Telegram)
+    # locks the SQLite file and made dashboard writes wait for many seconds.
+    await session.commit()
 
 
 async def load_snapshot(session: AsyncSession, key: str) -> tuple[Any, datetime | None]:
@@ -339,9 +341,11 @@ async def refresh_smart_money(
                 if trade:
                     batch.append(trade)
         added += await ingest_trades(session, batch)
+        await session.commit()
 
     cutoff = datetime.now(UTC) - timedelta(hours=settings.smart_money_retention_hours)
     await session.execute(delete(SmartMoneyTrade).where(SmartMoneyTrade.traded_at < cutoff))
+    await session.commit()
 
     trades = await recent_trades(session, settings.smart_money_window_minutes)
     tokens = aggregate_tokens(

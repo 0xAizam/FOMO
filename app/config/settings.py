@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     gmgn_holdings_limit: int = Field(default=50, ge=1, le=200)
     gmgn_market_row_limit: int = Field(default=30, ge=1, le=100)
     gmgn_default_chain: str = "sol"
+    # Minimum seconds between background GMGN requests (interactive lookups use ~1 s).
+    gmgn_background_spacing_seconds: float = Field(default=1.6, ge=1.05)
     # Watchlist: pinned tokens are re-queried on this clock (default 5 minutes).
     watchlist_interval_seconds: int = Field(default=300, ge=30)
 
@@ -112,7 +114,7 @@ class Settings(BaseSettings):
     safety_max_snipers: int = Field(default=30, ge=0)
     # Hide tokens whose security could not be checked yet (GMGN chains only).
     safety_hide_unverified: bool = True
-    safety_lookups_per_cycle: int = Field(default=15, ge=0, le=60)
+    safety_lookups_per_cycle: int = Field(default=8, ge=0, le=60)
     safety_cache_minutes: int = Field(default=30, ge=1)
     # Desktop app: keep the API + worker (and Telegram alerts) running after the window closes.
     keep_running_in_background: bool = False

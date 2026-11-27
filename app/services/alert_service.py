@@ -29,6 +29,7 @@ class AlertService:
         alert = Alert(trader_id=trader_id, alert_type=alert_type, event_key=key, payload=payload)
         session.add(alert)
         await session.flush()
+        await session.commit()  # release the write lock before any network call (Telegram)
         if self.notifier:
             if payload.get("text") and alert_type.startswith("GMGN_"):
                 if await self.notifier.send(format_token_alert(alert_type, payload), html=True):

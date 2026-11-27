@@ -48,7 +48,11 @@ async def test_check_and_watch_commands(monkeypatch):
             raise ValueError("unknown")
         return REPORT
 
+    async def fake_resolve(address):
+        return {"chain": "sol", "address": address, "symbol": "MOON"} if address == SOL else None
+
     monkeypatch.setattr(inspector, "inspect_token", fake_inspect)
+    monkeypatch.setattr(inspector, "resolve_token", fake_resolve)
     chat = Conversation(monkeypatch, hub)
 
     assert "Usage" in await chat.say("boss_user", "/check")

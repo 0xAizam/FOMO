@@ -388,21 +388,21 @@ class TelegramHub:
             if not address:
                 await message.answer("Usage: <code>/watch &lt;token contract address&gt;</code>")
                 return
-            try:
-                report = await inspect(address)
-            except Exception as exc:
-                await message.answer(f"❌ Could not read that token: {escape_html(str(exc))[:200]}")
-                return
             from app.services import watchlist_service
+            from app.services.inspector import resolve_token
 
+            found = await resolve_token(address)
+            if not found:
+                await message.answer("❌ Could not find that contract on any supported network.")
+                return
             async with self._session_factory() as session:
                 await watchlist_service.add_token(
-                    session, report["chain"], report["address"], report.get("symbol"), "added from Telegram",
+                    session, found["chain"], found["address"], found.get("symbol"), "added from Telegram",
                 )
                 await session.commit()
             await message.answer(
-                f"⭐ <b>{escape_html(str(report.get('symbol') or ''))}</b> ({report['chain']}) added to the watchlist.\n"
-                + escape_html(report["verdict"]["label"])
+                f"⭐ <b>{escape_html(str(found.get('symbol') or ''))}</b> ({found['chain']}) added to the watchlist.\n"
+                f"Run <code>/check {escape_html(found['address'])}</code> for the safety check."
             )
 
         @router.message(Command("unwatch"))

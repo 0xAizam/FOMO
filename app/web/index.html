@@ -270,12 +270,15 @@ function renderInspect(){
   <td class="l"><b style="color:${ORIGIN_COL[n.origin]}">${esc(n.origin==="pool"?"pool / LP":n.origin)}</b>${n.received_from?` from <code>${esc(short(n.received_from))}</code>`:""}${n.bought_usd?` <span class="m">(${money(n.bought_usd)})</span>`:""}</td>
   <td class="l m">${n.funded_by?`<code>${esc(short(n.funded_by))}</code>`:"—"}</td><td class="l">${n.roles.map(x=>`<span class="chip" style="background:${ROLE_COL[x]}33;color:${ROLE_COL[x]}">${esc(x)}</span>`).join("")}</td><td>${n.cluster?"#"+n.cluster:""}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">GMGN returned no holder list for this token, so the bubble map is unavailable.</div>`}`}
 
+function addrHint(){
+ return isAddr(state.q)?`<div class="card" style="margin-bottom:12px;border-color:var(--blue)">🔍 <b>Contract address detected.</b> The lists only show tokens the radar already found. <button class="btn" data-inspect-q="1">Inspect this contract</button> <button class="btn" data-watch-q="1">☆ Add to watchlist</button></div>`:""}
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
  const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&state.tab==="inspect";
- if(!keepInput){$("#main").innerHTML=fn();if(state.tab==="inspect")drawBubbles()}
+ if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect")drawBubbles()}
  const st=state.data.status,tg=state.data.tg;
  const age=a=>a==null?"waiting":a+"s ago";
  const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");
@@ -302,6 +305,9 @@ document.addEventListener("click",async e=>{
   await fetch(url,{method:isWatched(r)?"DELETE":"POST"});toast(isWatched(r)?"Removed":"Pinned");state.data.watch=await get("/watchlist");return render()}
  const uw=t.closest("[data-unwatch]");if(uw){const[c,a]=uw.dataset.unwatch.split("|");await fetch(`/watchlist/${c}/${a}`,{method:"DELETE"});state.data.watch=await get("/watchlist");return render()}
  const cp=t.closest("[data-copy]");if(cp)return copy(cp.dataset.copy);
+ if(t.closest("[data-inspect-q]"))return runInspect(state.q,state.insp.chain);
+ if(t.closest("[data-watch-q]")){toast("Adding…");try{const rr=await fetch(`/watchlist?chain=auto&address=${encodeURIComponent(state.q.trim())}`,{method:"POST"});const d=await rr.json();if(!rr.ok)throw new Error(d.detail||rr.status);
+   fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});state.data.watch=await get("/watchlist");toast(`${d.symbol||"Token"} (${d.chain}) added to the watchlist`)}catch(e){toast("Could not add: "+(e.message||e))}return}
  if(t.closest("#igo")){const v=$("#iq").value;if(!isAddr(v))return toast("That is not a contract address");return runInspect(v,$("#ichain").value)}
  const sl=t.closest("[data-sel]");if(sl&&state.tab==="inspect"){state.insp.sel=sl.dataset.sel;drawBubbles();$("#bsel").innerHTML=selPanel();$("#bsel").scrollIntoView({block:"nearest"});return}
  if(t.closest("[data-addwatch]")){const r=state.insp.report;if(!r)return;
@@ -309,9 +315,8 @@ document.addEventListener("click",async e=>{
   else{await fetch(`/watchlist?chain=${r.chain}&address=${encodeURIComponent(r.address)}&symbol=${encodeURIComponent(r.symbol||"")}`,{method:"POST"});fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});toast("Added to watchlist")}
   state.data.watch=await get("/watchlist");return render()}
  if(t.closest("#wadd")){const v=$("#wq").value.trim();if(!isAddr(v))return toast("Paste a valid contract address");
-  toast("Checking…");try{const rr=await fetch(`/token/inspect?address=${encodeURIComponent(v)}`);const d=await rr.json();if(!rr.ok)throw new Error(d.detail||rr.status);
-   await fetch(`/watchlist?chain=${d.chain}&address=${encodeURIComponent(d.address)}&symbol=${encodeURIComponent(d.symbol||"")}`,{method:"POST"});fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});
-   state.data.watch=await get("/watchlist");toast(`${d.symbol||"Token"} added — ${d.verdict.label}`);render()}catch(e){toast("Could not add: "+(e.message||e))}return}
+  toast("Adding…");try{const rr=await fetch(`/watchlist?chain=auto&address=${encodeURIComponent(v)}`,{method:"POST"});const d=await rr.json();if(!rr.ok)throw new Error(d.detail||rr.status);
+   fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});state.data.watch=await get("/watchlist");toast(`${d.symbol||"Token"} (${d.chain}) added to the watchlist`);render()}catch(e){toast("Could not add: "+(e.message||e))}return}
  if(t.closest("#drawerClose")){$("#drawer").classList.remove("open");return}
  const row=t.closest("tr.row");if(row)openDrawer(row.dataset.src,+row.dataset.i);
 });
