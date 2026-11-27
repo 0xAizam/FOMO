@@ -49,6 +49,18 @@ holders only, so the map covers the biggest wallets; some tokens return no holde
 are then marked "holder data unavailable". All GMGN requests share one rate limit across the app,
 the bot and the worker (pausing automatically if GMGN asks for it).
 
+### Charts (5m / 15m / 1h candles) and a plain trend read
+
+* **Dashboard:** the Inspector shows a candlestick chart with volume and **5m / 15m / 1h** buttons
+  (hover a candle for open/high/low/close).
+* **Telegram:** `/chart <contract>` sends three chart images (5m, 15m, 1h) plus a summary of how the
+  timeframes agree; `/chart <contract> 15m` sends one. The API serves `/token/chart` (JSON) and
+  `/token/chart.png`.
+* **Trend read:** direction of the recent candles, move since the window start, distance from the
+  high, volume rising/fading, breakouts/breakdowns, candle streaks and rejection wicks. It only
+  **describes the candles** – it is not a prediction or advice. New tokens have few candles, so their
+  charts are short.
+
 ### Signals used
 
 | Signal | Source | Key |
@@ -282,6 +294,16 @@ Robinhood Chain و Elysium. خروجی در یک **اپ دسکتاپ**، یک **
 `/watch <قرارداد>` و `/unwatch <قرارداد>`). محدودیت: GMGN فقط ۱۰۰ هولدر اول را می‌دهد و بعضی توکن‌ها اصلاً لیست
 هولدر ندارند (پیام «holder data unavailable»). همهٔ درخواست‌های GMGN بین اپ، ربات و worker یک سقف مشترک دارند
 و اگر GMGN بخواهد، خودکار مکث می‌کنند.
+
+## چارت کندلی (۵ دقیقه، ۱۵ دقیقه، ۱ ساعت) و تحلیل روند
+
+* **داشبورد:** در Inspector چارت کندلی با حجم و دکمه‌های **5m / 15m / 1h** هست (روی هر کندل نگه دارید تا
+  قیمت باز/بالا/پایین/بسته را ببینید).
+* **تلگرام:** `/chart <قرارداد>` سه تصویر چارت (۵م، ۱۵م، ۱ساعته) و خلاصهٔ هم‌سویی بازه‌ها را می‌فرستد؛
+  `/chart <قرارداد> 15m` فقط یک بازه.
+* **تحلیل روند:** جهت کندل‌های اخیر، تغییر از ابتدای بازه، فاصله تا سقف، افزایش/کاهش حجم، شکست سقف یا کف،
+  رشتهٔ کندل‌های هم‌رنگ و سایهٔ بلند بالایی. فقط **آنچه روی کندل‌ها دیده می‌شود را توصیف می‌کند**؛ پیش‌بینی یا
+  توصیهٔ مالی نیست. توکن‌های تازه کندل کمی دارند و چارتشان کوتاه است.
 
 ## نصب روی ویندوز (ساده‌ترین راه)
 

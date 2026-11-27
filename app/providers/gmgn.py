@@ -449,10 +449,16 @@ class GmgnClient:
     async def track_kol(self, chain: str = "sol", limit: int = 100, side: str | None = None) -> list[dict]:
         return await self.track_trades("kol", chain, limit, side)
 
-    async def market_kline(self, chain: str, address: str, resolution: str = "1m") -> list[dict]:
-        payload = await self.raw(
-            "market", "kline", "--chain", chain, "--address", address, "--resolution", resolution
-        )
+    async def market_kline(
+        self, chain: str, address: str, resolution: str = "1m",
+        since: int | None = None, until: int | None = None,
+    ) -> list[dict]:
+        args = ["market", "kline", "--chain", chain, "--address", address, "--resolution", resolution]
+        if since:
+            args += ["--from", str(int(since))]
+        if until:
+            args += ["--to", str(int(until))]
+        payload = await self.raw(*args)
         data = payload.get("data", payload) if isinstance(payload, dict) else {}
         rows = data.get("klines", data.get("list", [])) if isinstance(data, dict) else []
         return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []

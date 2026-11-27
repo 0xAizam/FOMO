@@ -42,6 +42,7 @@ HELP = (
     "/feed — latest smart-money trades\n"
     "/alerts — recent alerts\n"
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
+    "/chart &lt;contract&gt; [5m|15m|1h] — candlestick charts + trend read\n"
     "/watch &lt;contract&gt; — add any token to your watchlist · /unwatch &lt;contract&gt;\n"
     "/watchlist — your pinned tokens\n"
     "/status — data freshness\n"
@@ -379,6 +380,63 @@ class TelegramHub:
                 await message.answer(f"❌ Could not read that token: {escape_html(str(exc))[:200]}")
                 return
             await message.answer(format_inspection(report))
+
+        @router.message(Command("chart"))
+        async def chart(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            from aiogram.types import BufferedInputFile
+
+            from app.providers.gmgn import GmgnClient
+            from app.services.charts import (
+                RESOLUTIONS,
+                get_chart,
+                multi_timeframe,
+                render_chart_png,
+            )
+            from app.services.inspector import resolve_token
+
+            parts = ((command.args or "").strip().split())
+            address = parse_address(command)
+            wanted = [p.lower() for p in parts[1:] if p.lower() in RESOLUTIONS]
+            if not address:
+                await message.answer("Usage: <code>/chart &lt;contract&gt; [5m|15m|1h]</code>")
+                return
+            found = await resolve_token(address)
+            if not found:
+                await message.answer("❌ Could not find that contract on any supported network.")
+                return
+            resolutions = wanted[:1] or ["5m", "15m", "1h"]
+            await message.answer("📈 Loading charts…")
+            client = GmgnClient(
+                command=self.settings.gmgn_cli_command,
+                request_timeout_seconds=self.settings.gmgn_request_timeout_seconds, auto_install=False,
+            )
+            analyses: dict[str, dict] = {}
+            try:
+                for res in resolutions:
+                    data = await get_chart(client, found["chain"], found["address"], res)
+                    analyses[res] = data["analysis"]
+                    title = f"{found.get('symbol') or short(found['address'])} · {found['chain']}"
+                    png = render_chart_png(data["candles"], title, res)
+                    note = data["analysis"]["notes"][0] if data["analysis"].get("notes") else ""
+                    await message.answer_photo(
+                        BufferedInputFile(png, filename=f"chart_{res}.png"),
+                        caption=escape_html(f"{res}: {note}")[:1000],
+                    )
+            except Exception as exc:
+                await message.answer(f"❌ Could not read the chart: {escape_html(str(exc))[:200]}")
+                return
+            finally:
+                await client.aclose()
+            lines = [f"<b>📈 {escape_html(str(found.get('symbol') or ''))}</b> ({found['chain']})",
+                     escape_html(multi_timeframe(analyses))]
+            for res, a in analyses.items():
+                if a.get("ok"):
+                    lines.append(f"<b>{res}</b>: " + escape_html("; ".join(a["notes"][:4])))
+            lines.append("<i>Description of the candles only, not a prediction or advice.</i>")
+            lines.append(token_links(found["chain"], found["address"]))
+            await message.answer("\n".join(lines)[:4000])
 
         @router.message(Command("watch"))
         async def watch(message: Message, command: CommandObject) -> None:

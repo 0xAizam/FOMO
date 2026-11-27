@@ -80,7 +80,7 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null}};
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
 const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
@@ -200,7 +200,37 @@ async function runInspect(addr,chain){
  try{const r=await fetch(`/token/inspect?address=${encodeURIComponent(I.q)}&chain=${I.chain}`);
   const d=await r.json();if(!r.ok)throw new Error(d.detail||("HTTP "+r.status));I.report=d}
  catch(e){I.error=String(e.message||e)}
- I.loading=false;render()}
+ I.loading=false;I.chart=null;render();if(I.report)loadChart(I.chartRes||"5m")}
+
+async function loadChart(res){
+ const I=state.insp,r=I.report;if(!r)return;I.chartRes=res||I.chartRes;I.chartLoading=true;I.chartErr="";drawChart();
+ try{const resp=await fetch(`/token/chart?address=${encodeURIComponent(r.address)}&chain=${r.chain}&resolution=${I.chartRes}&symbol=${encodeURIComponent(r.symbol||"")}`);
+  const d=await resp.json();if(!resp.ok)throw new Error(d.detail||("HTTP "+resp.status));I.chart=d}
+ catch(e){I.chartErr=String(e.message||e);I.chart=null}
+ I.chartLoading=false;drawChart()}
+
+function chartSvg(candles){
+ const W=900,H=330,pl=8,pr=84,pt=10,ph=230,vt=250,vh=70,n=candles.length;if(n<2)return"";
+ const lo0=Math.min(...candles.map(c=>c.l)),hi0=Math.max(...candles.map(c=>c.h)),pad=(hi0-lo0)*.05||hi0*.01,lo=lo0>0?Math.max(lo0-pad,0):lo0-pad,hi=hi0+pad,vmax=Math.max(...candles.map(c=>c.v))||1;
+ const pw=W-pl-pr,step=pw/n,bw=Math.max(1,step*.7),y=p=>pt+(hi-p)/(hi-lo)*ph;
+ const fp=p=>p>=1000?p.toLocaleString(undefined,{maximumFractionDigits:0}):p>=1?String(+p.toFixed(3)):p>=1e-6?String(+p.toFixed(8)):p.toExponential(2);
+ let g="";for(let i=0;i<5;i++){const p=lo+(hi-lo)*i/4,yy=y(p);g+=`<line x1="${pl}" x2="${pl+pw}" y1="${yy}" y2="${yy}" stroke="#1a2030"/><text x="${pl+pw+6}" y="${yy+4}" fill="#8b95a9" font-size="11">${fp(p)}</text>`}
+ let c="";candles.forEach((k,i)=>{const x=pl+step*i+step/2,up=k.c>=k.o,col=up?"#3ecf8e":"#ff5c5c",y1=y(Math.max(k.o,k.c)),y2=y(Math.min(k.o,k.c)),vhh=k.v/vmax*vh;
+  const t=new Date(k.t*1000).toISOString().slice(5,16).replace("T"," ");
+  c+=`<g><line x1="${x}" x2="${x}" y1="${y(k.h)}" y2="${y(k.l)}" stroke="${col}"/><rect x="${x-bw/2}" y="${y1}" width="${bw}" height="${Math.max(1,y2-y1)}" fill="${col}"/><rect x="${x-bw/2}" y="${vt+vh-vhh}" width="${bw}" height="${vhh}" fill="${col}" opacity=".55"/><title>${t} UTC  O ${fp(k.o)}  H ${fp(k.h)}  L ${fp(k.l)}  C ${fp(k.c)}  Vol ${money(k.v)}</title></g>`});
+ const last=candles[n-1].c,ly=y(last);
+ const tl=[0,.33,.66,1].map(f=>{const i=Math.min(Math.floor(f*(n-1)),n-1),x=pl+step*i+step/2;return`<text x="${x-16}" y="${H-2}" fill="#8b95a9" font-size="11">${new Date(candles[i].t*1000).toISOString().slice(11,16)}</text>`}).join("");
+ return`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#0e131c;border-radius:8px">${g}${c}<line x1="${pl}" x2="${pl+pw}" y1="${ly}" y2="${ly}" stroke="#f5c451" stroke-dasharray="4 3"/><rect x="${pl+pw+2}" y="${ly-9}" width="${pr-4}" height="18" fill="#f5c451"/><text x="${pl+pw+6}" y="${ly+4}" fill="#0b0e14" font-size="11" font-weight="700">${fp(last)}</text>${tl}</svg>`}
+
+function drawChart(){
+ const box=$("#chartbox");if(!box)return;const I=state.insp;
+ const tabs=["5m","15m","1h"].map(r=>`<button data-res="${r}" class="${I.chartRes===r?"on":""}">${r}</button>`).join("");
+ let body;
+ if(I.chartLoading)body=`<div class="empty" style="padding:30px">Loading ${I.chartRes} candles…</div>`;
+ else if(I.chartErr)body=`<div class="empty down" style="padding:30px">${esc(I.chartErr)}</div>`;
+ else if(!I.chart||I.chart.candles.length<2)body=`<div class="empty" style="padding:30px">Not enough candles yet for this timeframe.</div>`;
+ else{const a=I.chart.analysis;body=chartSvg(I.chart.candles)+(a.notes?`<div style="margin-top:8px">${a.notes.map(x=>`<div class="reason">• ${esc(x)}</div>`).join("")}</div><div class="m" style="font-size:12px;margin-top:4px">Describes the candles only: not a prediction or advice. ${I.chart.candles.length} candles · hover a candle for OHLC.</div>`:"")}
+ box.innerHTML=`<div class="sub"><div class="seg">${tabs}</div></div>${body}`}
 
 function bubbleLayout(h,W=900,H=520){
  const nodes=h.nodes.map((n,i)=>({id:n.address,n,r:Math.max(4,Math.sqrt(n.pct)*190),x:W/2+Math.cos(i*2.399)*Math.sqrt(i+1)*22,y:H/2+Math.sin(i*2.399)*Math.sqrt(i+1)*22}));
@@ -258,6 +288,7 @@ function renderInspect(){
   <p><code>${esc(r.address)}</code> <button class="btn" data-copy="${esc(r.address)}">copy</button></p>
   ${reasons.length?reasons.map(x=>`<div class="${v.level==="clear"?"reason":"flag"}">${v.level==="clear"?"•":"⚠"} ${esc(x)}</div>`).join(""):'<div class="reason">No red flags raised by the checks.</div>'}
   <div style="margin-top:8px">${sec}</div></div>
+ <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">📈 Chart</h3><div id="chartbox"></div></div>
  <div class="cards">${card("Holders",r.holder_count==null?"—":Number(r.holder_count).toLocaleString())}${card("Price",r.price_usd==null?"—":"$"+Number(r.price_usd).toPrecision(4))}${card("Δ 5m / 1h",pct(r.change?.["5m"])+" / "+pct(r.change?.["1h"]))}
   ${card("Mkt cap",money(r.market_cap_usd))}${card("Liquidity",money(r.liquidity_usd))}${card("Volume 24h",money(r.volume_24h_usd))}
   ${m?card("Top 10 hold",pc(m.top10_pct),m.top10_pct>=.5?"down":"")+card("Bought (market)",pc(m.bought_pct),"up")+card("Received (transfer)",pc(m.received_pct),m.received_pct>=.2?"down":"")+card("Bundlers hold",pc(m.bundler_pct),m.bundler_pct>=.2?"down":"")+card("Biggest linked cluster",pc(m.largest_cluster_pct)+" · "+m.largest_cluster_wallets+" wallets",m.largest_cluster_pct>=.2?"down":"")+card("Bubblemap risk",h.risk.score+"/100",h.risk.level==="danger"?"down":h.risk.level==="caution"?"":"up"):""}</div>
@@ -278,7 +309,7 @@ function render(fromLoad){
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
  const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&state.tab==="inspect";
- if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect")drawBubbles()}
+ if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart()}}
  const st=state.data.status,tg=state.data.tg;
  const age=a=>a==null?"waiting":a+"s ago";
  const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");
@@ -309,6 +340,7 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-watch-q]")){toast("Adding…");try{const rr=await fetch(`/watchlist?chain=auto&address=${encodeURIComponent(state.q.trim())}`,{method:"POST"});const d=await rr.json();if(!rr.ok)throw new Error(d.detail||rr.status);
    fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});state.data.watch=await get("/watchlist");toast(`${d.symbol||"Token"} (${d.chain}) added to the watchlist`)}catch(e){toast("Could not add: "+(e.message||e))}return}
  if(t.closest("#igo")){const v=$("#iq").value;if(!isAddr(v))return toast("That is not a contract address");return runInspect(v,$("#ichain").value)}
+ const rs=t.closest("[data-res]");if(rs){return loadChart(rs.dataset.res)}
  const sl=t.closest("[data-sel]");if(sl&&state.tab==="inspect"){state.insp.sel=sl.dataset.sel;drawBubbles();$("#bsel").innerHTML=selPanel();$("#bsel").scrollIntoView({block:"nearest"});return}
  if(t.closest("[data-addwatch]")){const r=state.insp.report;if(!r)return;
   if(isWatched(r)){await fetch(`/watchlist/${r.chain}/${r.address}`,{method:"DELETE"});toast("Removed")}

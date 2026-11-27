@@ -345,6 +345,57 @@ async def token_inspect(
         await client.aclose()
 
 
+async def _chart_target(address: str, chain: str, symbol: str | None) -> tuple[str, str | None]:
+    """Chain (and symbol) for a chart request; auto-detect through the free DexScreener lookup."""
+    if chain != "auto":
+        return chain, symbol
+    from app.services.inspector import resolve_token
+
+    found = await resolve_token(address)
+    if not found:
+        raise HTTPException(404, "Could not find that contract on any supported network.")
+    return found["chain"], symbol or found.get("symbol")
+
+
+@app.get("/token/chart")
+async def token_chart(
+    address: str = Query(..., min_length=20, max_length=64),
+    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    resolution: str = Query("5m", pattern="^(1m|5m|15m|1h|4h)$"),
+    symbol: str | None = Query(None, max_length=40),
+):
+    """Candles (5m / 15m / 1h ...) plus a rule-based trend read."""
+    from app.providers.gmgn import GmgnProviderError
+    from app.services.charts import get_chart
+
+    settings = _gmgn_settings()
+    chain, symbol = await _chart_target(address, chain, symbol)
+    client = _gmgn_client(settings)
+    try:
+        result = await get_chart(client, chain, address, resolution)
+    except GmgnProviderError as exc:
+        raise HTTPException(503, f"Could not read the chart: {exc}") from exc
+    finally:
+        await client.aclose()
+    return {**result, "symbol": symbol}
+
+
+@app.get("/token/chart.png")
+async def token_chart_png(
+    address: str = Query(..., min_length=20, max_length=64),
+    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    resolution: str = Query("5m", pattern="^(1m|5m|15m|1h|4h)$"),
+    symbol: str | None = Query(None, max_length=40),
+):
+    from fastapi.responses import Response
+
+    from app.services.charts import render_chart_png
+
+    data = await token_chart(address, chain, resolution, symbol)
+    title = f"{data.get('symbol') or address[:8]} · {data['chain']}"
+    return Response(render_chart_png(data["candles"], title, resolution), media_type="image/png")
+
+
 @app.get("/gmgn/status")
 async def gmgn_status():
     settings = get_settings()
