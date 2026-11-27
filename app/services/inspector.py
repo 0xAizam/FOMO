@@ -1,0 +1,365 @@
+"""Token inspector: look up any contract, check its safety, and map who holds it.
+
+* ``inspect_token`` pulls token info, security and the top holders from GMGN.
+* ``analyze_holders`` is pure: it classifies every holder (pool / dev / bundler / sniper /
+  insider / smart money ...), tells HOW each one got the token (bought on the market vs.
+  received from another wallet, and from which), links wallets that share a funder or a token
+  sender into clusters (what Bubblemap shows) and turns that into a transparent 0-100 risk score.
+
+Nothing here says a token is "safe": the best result is "no red flags found".
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from collections import defaultdict
+from typing import Any
+
+from app.config.settings import Settings
+from app.providers.gmgn import GmgnClient, GmgnProviderError
+from app.services.safety import evaluate, normalize_security
+
+LOGGER = logging.getLogger(__name__)
+SOL_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+EVM_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
+EVM_CHAINS = ("bsc", "base", "eth", "robinhood", "arc", "stable")
+CACHE_SECONDS = 120
+_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def address_kind(address: str) -> str | None:
+    address = address.strip()
+    if EVM_RE.match(address):
+        return "evm"
+    if SOL_RE.match(address):
+        return "sol"
+    return None
+
+
+def _num(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _roles(holder: dict[str, Any]) -> list[str]:
+    tags = {str(t).lower() for t in (holder.get("tags") or [])}
+    token_tags = {str(t).lower() for t in (holder.get("maker_token_tags") or [])}
+    roles: list[str] = []
+    if holder.get("addr_type") == 2 or holder.get("exchange"):
+        roles.append("pool")
+    if token_tags & {"creator", "dev_team"}:
+        roles.append("dev")
+    if "bundler" in token_tags:
+        roles.append("bundler")
+    if "sniper" in token_tags:
+        roles.append("sniper")
+    if "rat_trader" in token_tags:
+        roles.append("insider")
+    if "smart_degen" in tags:
+        roles.append("smart_money")
+    if tags & {"kol", "renowned"}:
+        roles.append("kol")
+    if "fresh_wallet" in tags:
+        roles.append("fresh")
+    if "wash_trader" in tags:
+        roles.append("wash_trader")
+    return roles
+
+
+def _origin(holder: dict[str, Any], roles: list[str]) -> tuple[str, str | None]:
+    """(how the holder got the token, the wallet it came from if it was a transfer)"""
+    if "pool" in roles:
+        return "pool", None
+    received = bool(holder.get("transfer_in")) or "transfer_in" in (holder.get("maker_token_tags") or [])
+    if received:
+        sender = (holder.get("token_transfer_in") or {}).get("address") or None
+        return "received", sender
+    if (_num(holder.get("buy_volume_cur")) or 0) > 0 or (_num(holder.get("buy_amount_cur")) or 0) > 0:
+        return "bought", None
+    return "unknown", None
+
+
+class _UnionFind:
+    def __init__(self) -> None:
+        self.parent: dict[str, str] = {}
+
+    def find(self, item: str) -> str:
+        self.parent.setdefault(item, item)
+        while self.parent[item] != item:
+            self.parent[item] = self.parent[self.parent[item]]
+            item = self.parent[item]
+        return item
+
+    def union(self, a: str, b: str) -> None:
+        self.parent[self.find(a)] = self.find(b)
+
+
+def analyze_holders(holders: list[dict[str, Any]]) -> dict[str, Any]:
+    """Classify holders, link them into clusters and score the distribution."""
+    nodes: list[dict[str, Any]] = []
+    by_address: dict[str, dict[str, Any]] = {}
+    for rank, holder in enumerate(holders, start=1):
+        address = holder.get("address")
+        if not address:
+            continue
+        roles = _roles(holder)
+        origin, sender = _origin(holder, roles)
+        funder = (holder.get("native_transfer") or {}).get("from_address") or None
+        node = {
+            "rank": rank, "address": address, "pct": float(_num(holder.get("amount_percentage")) or 0),
+            "usd": _num(holder.get("usd_value")), "roles": roles, "origin": origin,
+            "received_from": sender, "funded_by": funder,
+            "bought_usd": _num(holder.get("buy_volume_cur")), "sold_usd": _num(holder.get("sell_volume_cur")),
+            "pool": holder.get("exchange") if "pool" in roles else None,
+            "name": holder.get("name") or holder.get("twitter_username"),
+            "tags": list(holder.get("tags") or []),
+            "since": holder.get("start_holding_at"),
+        }
+        nodes.append(node)
+        by_address[address] = node
+
+    # ---- clusters: wallets sharing a funder or a token sender (or linked to each other) ----
+    union = _UnionFind()
+    groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for node in nodes:
+        if "pool" in node["roles"]:
+            continue
+        union.find(node["address"])
+        for kind, source in (("funder", node["funded_by"]), ("sender", node["received_from"])):
+            if not source:
+                continue
+            groups[(kind, source)].append(node["address"])
+            if source in by_address and "pool" not in by_address[source]["roles"]:
+                union.union(node["address"], source)  # the source is itself a holder
+            else:
+                union.union(node["address"], f"ext:{source}")
+    cluster_members: dict[str, list[str]] = defaultdict(list)
+    for node in nodes:
+        if "pool" not in node["roles"]:
+            cluster_members[union.find(node["address"])].append(node["address"])
+    clusters = []
+    for index, members in enumerate(
+        sorted((m for m in cluster_members.values() if len(m) >= 2),
+               key=lambda m: -sum(by_address[a]["pct"] for a in m)), start=1,
+    ):
+        pct = sum(by_address[a]["pct"] for a in members)
+        for address in members:
+            by_address[address]["cluster"] = index
+        clusters.append({
+            "id": index, "wallets": len(members), "pct": round(pct, 4), "members": members,
+            "roles": sorted({r for a in members for r in by_address[a]["roles"]}),
+        })
+    hubs = [
+        {"kind": kind, "address": source, "members": sorted(set(members)),
+         "pct": round(sum(by_address[a]["pct"] for a in set(members)), 4)}
+        for (kind, source), members in groups.items() if len(set(members)) >= 2
+    ]
+    hubs.sort(key=lambda h: -h["pct"])
+
+    # ---- distribution metrics (pools / LP are excluded: they are not people) ----
+    people = [n for n in nodes if "pool" not in n["roles"]]
+    pool_pct = sum(n["pct"] for n in nodes if "pool" in n["roles"])
+
+    def share(predicate) -> float:
+        return sum(n["pct"] for n in people if predicate(n))
+
+    metrics = {
+        "listed_holders": len(nodes),
+        "coverage_pct": round(sum(n["pct"] for n in nodes), 4),
+        "pool_pct": round(pool_pct, 4),
+        "top1_pct": round(max((n["pct"] for n in people), default=0), 4),
+        "top10_pct": round(sum(sorted((n["pct"] for n in people), reverse=True)[:10]), 4),
+        "bought_pct": round(share(lambda n: n["origin"] == "bought"), 4),
+        "received_pct": round(share(lambda n: n["origin"] == "received"), 4),
+        "bundler_pct": round(share(lambda n: "bundler" in n["roles"]), 4),
+        "sniper_pct": round(share(lambda n: "sniper" in n["roles"]), 4),
+        "insider_pct": round(share(lambda n: "insider" in n["roles"]), 4),
+        "dev_pct": round(share(lambda n: "dev" in n["roles"]), 4),
+        "fresh_pct": round(share(lambda n: "fresh" in n["roles"]), 4),
+        "smart_money_wallets": sum(1 for n in people if "smart_money" in n["roles"]),
+        "kol_wallets": sum(1 for n in people if "kol" in n["roles"]),
+        "largest_cluster_pct": clusters[0]["pct"] if clusters else 0.0,
+        "largest_cluster_wallets": clusters[0]["wallets"] if clusters else 0,
+        "clusters": len(clusters),
+    }
+    risk, reasons = holder_risk(metrics)
+    level = "danger" if risk >= 55 else "caution" if risk >= 15 else "low"
+    return {"nodes": nodes, "clusters": clusters, "hubs": hubs[:40], "metrics": metrics,
+            "risk": {"score": risk, "level": level, "reasons": reasons}}
+
+
+def holder_risk(m: dict[str, Any]) -> tuple[int, list[str]]:
+    """Transparent additive score: every point has a stated reason."""
+    score, reasons = 0, []
+
+    def add(points: int, text: str) -> None:
+        nonlocal score
+        score += points
+        reasons.append(f"+{points} {text}")
+
+    cluster = m["largest_cluster_pct"]
+    if cluster >= 0.30:
+        add(40, f"one linked cluster of {m['largest_cluster_wallets']} wallets holds {cluster:.0%}")
+    elif cluster >= 0.20:
+        add(30, f"one linked cluster holds {cluster:.0%} of supply")
+    elif cluster >= 0.10:
+        add(15, f"one linked cluster holds {cluster:.0%} of supply")
+    bundler = m["bundler_pct"]
+    if bundler >= 0.40:
+        add(30, f"bundler wallets hold {bundler:.0%}")
+    elif bundler >= 0.20:
+        add(20, f"bundler wallets hold {bundler:.0%}")
+    elif bundler >= 0.10:
+        add(10, f"bundler wallets hold {bundler:.0%}")
+    received = m["received_pct"]
+    if received >= 0.40:
+        add(25, f"{received:.0%} of supply was received by transfer, not bought")
+    elif received >= 0.20:
+        add(15, f"{received:.0%} of supply was received by transfer, not bought")
+    top10 = m["top10_pct"]
+    if top10 >= 0.50:
+        add(25, f"top 10 wallets hold {top10:.0%}")
+    elif top10 >= 0.35:
+        add(15, f"top 10 wallets hold {top10:.0%}")
+    dev = m["dev_pct"]
+    if dev >= 0.10:
+        add(20, f"creator/dev wallets hold {dev:.0%}")
+    elif dev >= 0.05:
+        add(10, f"creator/dev wallets hold {dev:.0%}")
+    if m["insider_pct"] >= 0.10:
+        add(15, f"insider (rat trader) wallets hold {m['insider_pct']:.0%}")
+    if m["sniper_pct"] >= 0.15:
+        add(10, f"snipers hold {m['sniper_pct']:.0%}")
+    if m["fresh_pct"] >= 0.30:
+        add(10, f"fresh wallets hold {m['fresh_pct']:.0%}")
+    return min(score, 100), reasons
+
+
+def _info_fields(info: dict[str, Any]) -> dict[str, Any]:
+    stat = info.get("stat") or {}
+    return {
+        "liquidity_usd": _num(info.get("liquidity")),
+        "top10_holder_rate": stat.get("top_10_holder_rate"),
+    }
+
+
+def overall_verdict(gate: dict[str, Any], holders: dict[str, Any] | None) -> dict[str, Any]:
+    """Combine the hard-stop gate and the holder analysis into one plain verdict."""
+    reasons = list(gate["reasons"])
+    level = "danger" if gate["status"] == "blocked" else "clear"
+    risk = holders["risk"] if holders else None
+    if risk:
+        if risk["level"] == "danger":
+            level = "danger"
+            reasons.append(f"holder distribution looks dangerous (risk {risk['score']}/100)")
+        elif risk["level"] == "caution" and level != "danger":
+            level = "caution"
+            reasons.append(f"holder distribution needs care (risk {risk['score']}/100)")
+    if level == "clear" and gate["status"] == "unverified":
+        level = "caution"
+        reasons.append("security data unavailable for this token")
+    if holders is None and level == "clear":
+        level = "caution"
+        reasons.append("holder data unavailable")
+    labels = {"danger": "DANGER - avoid", "caution": "CAUTION - check manually",
+              "clear": "No red flags found (not a guarantee)"}
+    return {"level": level, "label": labels[level], "reasons": reasons}
+
+
+async def _find_chain(client: GmgnClient, address: str, settings: Settings) -> tuple[str, dict[str, Any]]:
+    kind = address_kind(address)
+    if kind == "sol":
+        return "sol", await client.token_info("sol", address)
+    last: Exception | None = None
+    for chain in [c for c in EVM_CHAINS if c in settings.gmgn_chain_list] or list(EVM_CHAINS):
+        try:
+            info = await client.token_info(chain, address)
+        except GmgnProviderError as exc:
+            last = exc
+            continue
+        if isinstance(info, dict) and (info.get("symbol") or info.get("name")):
+            return chain, info
+    raise GmgnProviderError(f"Token not found on any supported chain ({last})")
+
+
+async def inspect_token(
+    client: GmgnClient, settings: Settings, address: str, chain: str | None = None,
+    holders_limit: int = 100,
+) -> dict[str, Any]:
+    """Full report for one contract. Raises GmgnProviderError / ValueError."""
+    address = address.strip()
+    if address_kind(address) is None:
+        raise ValueError("That does not look like a token contract address.")
+    cached = _cache.get((chain or "auto", address.lower()))
+    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+        return cached[1]
+    if chain and chain != "auto":
+        info = await client.token_info(chain, address)
+    else:
+        chain, info = await _find_chain(client, address, settings)
+    if not isinstance(info, dict) or not (info.get("symbol") or info.get("name")):
+        raise GmgnProviderError("Token not found.")
+    try:
+        security = await client.token_security(chain, address)
+    except GmgnProviderError as exc:
+        security = {}
+        LOGGER.warning("security lookup failed for %s:%s: %s", chain, address, exc)
+    holders_error: str | None = None
+    try:
+        holder_rows = await client.token_holders(chain, address, limit=holders_limit)
+    except GmgnProviderError as exc:
+        holder_rows, holders_error = [], str(exc)[:200]
+        LOGGER.warning("holders lookup failed for %s:%s: %s", chain, address, exc)
+
+    fields = {**normalize_security(security if isinstance(security, dict) else {}), **_info_fields(info)}
+    if isinstance(security, dict) and "honeypot" in security:
+        fields.setdefault("honeypot", security.get("honeypot"))
+    gate = evaluate(chain, fields, settings)
+    analysis = analyze_holders(holder_rows) if holder_rows else None
+    price = info.get("price") if isinstance(info.get("price"), dict) else {}
+    supply = _num(info.get("circulating_supply")) or _num(info.get("total_supply"))
+    unit_price = _num(price.get("price"))
+    stat = info.get("stat") or {}
+    report = {
+        "chain": chain, "address": info.get("address") or address,
+        "name": info.get("name"), "symbol": info.get("symbol"), "logo": info.get("logo"),
+        "launchpad": info.get("launchpad_platform") or info.get("launchpad"),
+        "created_at": info.get("creation_timestamp") or info.get("open_timestamp"),
+        "price_usd": unit_price,
+        "market_cap_usd": unit_price * supply if unit_price and supply else _num(info.get("market_cap")),
+        "liquidity_usd": _num(info.get("liquidity")),
+        "volume_24h_usd": _num(price.get("volume_24h")),
+        "change": {k: None for k in ("5m", "1h")},
+        "holder_count": info.get("holder_count") or stat.get("holder_count"),
+        "stats": {
+            "top_10_holder_rate": _num(stat.get("top_10_holder_rate")),
+            "bot_degen_rate": _num(stat.get("bot_degen_rate")),
+            "fresh_wallet_rate": _num(stat.get("fresh_wallet_rate")),
+            "creator_hold_rate": _num(stat.get("creator_hold_rate")),
+            "bundler_trader_rate": _num(stat.get("top_bundler_trader_percentage")),
+        },
+        "links": {k: v for k, v in (info.get("link") or {}).items() if k in {"twitter_username", "website", "telegram"} and v},
+        "security": {
+            k: fields.get(k) for k in (
+                "honeypot", "is_honeypot", "buy_tax", "sell_tax", "renounced_mint",
+                "renounced_freeze_account", "is_blacklist", "can_not_sell") if fields.get(k) is not None
+        },
+        "gate": {"status": gate.status, "reasons": gate.reasons},
+        "holders": analysis,
+        "holders_error": holders_error,
+    }
+    prices = (info.get("price") or {}) if isinstance(info.get("price"), dict) else {}
+    now_price, p5, p1h = _num(prices.get("price")), _num(prices.get("price_5m")), _num(prices.get("price_1h"))
+    if now_price and p5:
+        report["change"]["5m"] = round((now_price / p5 - 1) * 100, 2)
+    if now_price and p1h:
+        report["change"]["1h"] = round((now_price / p1h - 1) * 100, 2)
+    report["verdict"] = overall_verdict(report["gate"], analysis)
+    _cache[(chain, address.lower())] = _cache[(chain or "auto", address.lower())] = (time.monotonic(), report)
+    return report

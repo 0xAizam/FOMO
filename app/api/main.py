@@ -324,6 +324,27 @@ def _gmgn_client(settings):
     )
 
 
+@app.get("/token/inspect")
+async def token_inspect(
+    address: str = Query(..., min_length=20, max_length=64),
+    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+):
+    """Look up any contract: safety verdict, holder count, who holds it and how they got it."""
+    from app.providers.gmgn import GmgnProviderError
+    from app.services.inspector import inspect_token
+
+    settings = _gmgn_settings()
+    client = _gmgn_client(settings)
+    try:
+        return await inspect_token(client, settings, address, None if chain == "auto" else chain)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except GmgnProviderError as exc:
+        raise HTTPException(404, f"Could not read that token: {exc}") from exc
+    finally:
+        await client.aclose()
+
+
 @app.get("/gmgn/status")
 async def gmgn_status():
     settings = get_settings()

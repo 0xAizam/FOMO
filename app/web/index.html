@@ -66,7 +66,7 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
     <span class="pill" id="pSmart">smart money: …</span>
     <span class="pill" id="pTg">telegram: …</span>
     <span class="spacer"></span>
-    <input type="search" id="q" placeholder="Search symbol / address">
+    <input type="search" id="q" placeholder="Search · or paste a contract + Enter">
     <div class="seg" id="chains"></div>
     <label class="chk"><input type="checkbox" id="safe"> hide risky</label>
     <button class="btn" id="refresh">↻ <span id="cd">15</span>s</button>
@@ -80,8 +80,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null};
-const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null}};
+const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
 const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
@@ -175,19 +175,107 @@ function renderAlerts(){
 
 function renderWatch(){
  const rows=state.data.watch;
- if(!rows.length)return`<div class="empty">Pin tokens with ☆ in Hot Tokens; they are re-checked every 5 minutes.</div>`;
- return`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Δ 5m</th><th>Δ 1h</th><th>Mkt cap</th><th>Liquidity</th><th>Smart</th><th>Checked</th><th class="l"></th></tr></thead><tbody>${rows.map(w=>`<tr>
+ const form=`<div class="sub"><input type="search" id="wq" style="min-width:min(460px,100%)" placeholder="Add any token to the watchlist by contract address…"><button class="btn" id="wadd">＋ Add</button><span class="m" style="font-size:12px">It is checked for safety first; re-checked every 5 minutes after that.</span></div>`;
+ if(!rows.length)return form+`<div class="empty">Pin tokens with ☆ in Hot Tokens, or paste a contract above.</div>`;
+ return form+`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Δ 5m</th><th>Δ 1h</th><th>Mkt cap</th><th>Liquidity</th><th>Smart</th><th>Checked</th><th class="l"></th></tr></thead><tbody>${rows.map(w=>`<tr>
   <td class="l"><span class="sym">${esc(w.symbol||short(w.address))}</span><span class="chain">${esc(w.chain)}</span></td><td>${w.price_usd==null?"—":"$"+Number(w.price_usd).toPrecision(4)}</td>
   <td>${pct(w.change_5m)}</td><td>${pct(w.change_1h)}</td><td>${money(w.market_cap_usd)}</td><td>${money(w.liquidity_usd)}</td><td>${w.smart_degen_count??"—"}</td><td class="m">${ago(w.refreshed_at)}</td>
   <td class="l"><a href="${gmgn(w.chain,w.address)}" target="_blank" rel="noopener">GMGN↗</a> <button class="btn" data-unwatch="${esc(w.chain)}|${esc(w.address)}">remove</button></td></tr>`).join("")}</tbody></table></div>`}
 
 const isWatched=r=>state.data.watch.some(w=>w.chain===r.chain&&w.address===r.address);
 
-function render(){
+
+/* ---------------- Inspector: contract lookup + bubble map ---------------- */
+const SOL_RE=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/,EVM_RE=/^0x[a-fA-F0-9]{40}$/;
+const isAddr=v=>SOL_RE.test((v||"").trim())||EVM_RE.test((v||"").trim());
+const ROLE_COL={pool:"#566074",dev:"#a78bfa",bundler:"#ff5c5c",insider:"#ff7ab8",sniper:"#ff9f43",smart_money:"#5b9dff",kol:"#f5c451",wash_trader:"#c0392b",fresh:"#8bd3dd"};
+const ORIGIN_COL={bought:"#3ecf8e",received:"#f2b544",unknown:"#8b95a9",pool:"#566074"};
+const ROLE_ORDER=["dev","bundler","insider","sniper","wash_trader","smart_money","kol","fresh","pool"];
+const nodeColor=n=>{for(const r of ROLE_ORDER)if(n.roles.includes(r))return ROLE_COL[r];return ORIGIN_COL[n.origin]||"#8b95a9"};
+const LV_COL={danger:"#ff5c5c",caution:"#f2b544",clear:"#3ecf8e",low:"#3ecf8e"};
+const pc=v=>v==null?"—":(v*100).toFixed(v<0.1?1:0)+"%";
+
+async function runInspect(addr,chain){
+ const I=state.insp;I.q=addr.trim();if(chain)I.chain=chain;I.loading=true;I.error="";I.report=null;I.sel=null;I.layout=null;state.tab="inspect";render();
+ try{const r=await fetch(`/token/inspect?address=${encodeURIComponent(I.q)}&chain=${I.chain}`);
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||("HTTP "+r.status));I.report=d}
+ catch(e){I.error=String(e.message||e)}
+ I.loading=false;render()}
+
+function bubbleLayout(h,W=900,H=520){
+ const nodes=h.nodes.map((n,i)=>({id:n.address,n,r:Math.max(4,Math.sqrt(n.pct)*190),x:W/2+Math.cos(i*2.399)*Math.sqrt(i+1)*22,y:H/2+Math.sin(i*2.399)*Math.sqrt(i+1)*22}));
+ const idx=new Map(nodes.map(n=>[n.id,n]));const links=[];
+ (h.hubs||[]).forEach((hub,k)=>{const hn={id:"hub:"+k,hub:true,kind:hub.kind,address:hub.address,count:hub.members.length,pct:hub.pct,r:5,x:W/2+(k%7-3)*40,y:H/2+(k%5-2)*40};
+  nodes.push(hn);hub.members.forEach(m=>{if(idx.get(m))links.push([hn,idx.get(m),hub.kind])})});
+ h.nodes.forEach(n=>[["sender",n.received_from],["funder",n.funded_by]].forEach(([k,a])=>{const o=idx.get(a),me=idx.get(n.address);if(o&&me&&o!==me)links.push([me,o,k])}));
+ for(let it=0;it<260;it++){const cool=1-it/260;
+  for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){const a=nodes[i],b=nodes[j];let dx=b.x-a.x,dy=b.y-a.y;const d=Math.hypot(dx,dy)||.01,min=a.r+b.r+3;
+   if(d<min){const f=(min-d)/2*.5;dx/=d;dy/=d;a.x-=dx*f;a.y-=dy*f;b.x+=dx*f;b.y+=dy*f}}
+  links.forEach(([a,b])=>{let dx=b.x-a.x,dy=b.y-a.y;const d=Math.hypot(dx,dy)||.01,f=(d-(a.r+b.r+14))*.02*cool;dx/=d;dy/=d;a.x+=dx*f;a.y+=dy*f;b.x-=dx*f;b.y-=dy*f});
+  nodes.forEach(n=>{n.x+=(W/2-n.x)*.004;n.y+=(H/2-n.y)*.004;n.x=Math.max(n.r,Math.min(W-n.r,n.x));n.y=Math.max(n.r,Math.min(H-n.r,n.y))})}
+ return{nodes,links,W,H}}
+
+function drawBubbles(){
+ const I=state.insp,svg=$("#bubbles");if(!svg||!I.report?.holders)return;
+ if(!I.layout)I.layout=bubbleLayout(I.report.holders);
+ const L=I.layout;
+ const lines=L.links.map(([a,b,k])=>`<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${k==="sender"?"#f2b544":"#5b9dff"}" stroke-width="1.2" stroke-dasharray="${k==="sender"?"":"3 3"}" opacity=".55"/>`).join("");
+ const circles=L.nodes.map((o,i)=>{
+  if(o.hub)return`<g><rect x="${(o.x-5).toFixed(1)}" y="${(o.y-5).toFixed(1)}" width="10" height="10" transform="rotate(45 ${o.x.toFixed(1)} ${o.y.toFixed(1)})" fill="${o.kind==="sender"?"#f2b544":"#5b9dff"}"><title>${esc(o.kind==="sender"?"sent tokens to":"funded")} ${o.count} holders (${pc(o.pct)}) — ${esc(o.address)}</title></rect></g>`;
+  const n=o.n,sel=I.sel===n.address;
+  return`<g data-sel="${esc(n.address)}" style="cursor:pointer"><circle cx="${o.x.toFixed(1)}" cy="${o.y.toFixed(1)}" r="${o.r.toFixed(1)}" fill="${nodeColor(n)}" fill-opacity=".82" stroke="${sel?"#fff":n.origin==="received"?"#f2b544":"#0b0e14"}" stroke-width="${sel?3:n.origin==="received"?2.5:1}"><title>${esc(n.address)} · ${pc(n.pct)} · ${esc(n.origin)}${n.received_from?" from "+esc(n.received_from):""}${n.roles.length?" · "+esc(n.roles.join(", ")):""}</title></circle>${o.r>16?`<text x="${o.x.toFixed(1)}" y="${(o.y+4).toFixed(1)}" fill="#0b0e14" font-size="${Math.min(13,o.r/2.2).toFixed(0)}" font-weight="700" text-anchor="middle" pointer-events="none">${pc(n.pct)}</text>`:""}</g>`}).join("");
+ svg.innerHTML=lines+circles}
+
+function selPanel(){
+ const I=state.insp,h=I.report?.holders,n=h?.nodes.find(x=>x.address===I.sel);
+ if(!n)return`<div class="m">Click a bubble to see who the wallet is, how it got the token and who funded it.</div>`;
+ const cl=n.cluster?h.clusters.find(c=>c.id===n.cluster):null;
+ const copy=a=>a?`<code>${esc(short(a))}</code> <button class="btn" data-copy="${esc(a)}">copy</button>`:"—";
+ return`<div class="kv"><div>Wallet</div><div>${copy(n.address)}</div><div>Supply</div><div><b>${pc(n.pct)}</b> ${n.usd?"("+money(n.usd)+")":""}</div>
+ <div>How it got it</div><div><b style="color:${ORIGIN_COL[n.origin]}">${esc(n.origin)}</b>${n.received_from?" from "+copy(n.received_from):""}</div>
+ <div>Funded by</div><div>${copy(n.funded_by)}</div><div>Roles</div><div>${n.roles.map(r=>`<span class="chip" style="background:${ROLE_COL[r]}33;color:${ROLE_COL[r]}">${esc(r)}</span>`).join("")||"—"}</div>
+ <div>Bought / sold</div><div>${money(n.bought_usd)} / ${money(n.sold_usd)}</div><div>Linked cluster</div><div>${cl?`#${cl.id}: ${cl.wallets} wallets, ${pc(cl.pct)} of supply`:"none"}</div>
+ <div>Tags</div><div class="m">${esc((n.tags||[]).join(", ")||"—")}</div></div>
+ <a href="https://gmgn.ai/${I.report.chain}/address/${esc(n.address)}" target="_blank" rel="noopener">Open wallet on GMGN↗</a>`}
+
+function renderInspect(){
+ const I=state.insp,r=I.report;
+ const form=`<div class="sub"><input type="search" id="iq" style="min-width:min(520px,100%)" placeholder="Paste any token contract (Solana / BSC / Base / Robinhood …)" value="${esc(I.q)}">
+  <select id="ichain" class="btn">${["auto","sol","bsc","base","robinhood","eth"].map(c=>`<option ${I.chain===c?"selected":""}>${c}</option>`).join("")}</select><button class="btn" id="igo">🔍 Check</button></div>`;
+ if(I.loading)return form+`<div class="empty">Checking security and reading holders… (5–10 s)</div>`;
+ if(I.error)return form+`<div class="empty down">${esc(I.error)}</div>`;
+ if(!r)return form+`<div class="empty">Paste any contract to get: a safety verdict, the holder count, who holds the token and <b>how each holder got it</b> (bought on the market or received from another wallet), plus a bubble map of linked wallets.<br><br>It can also be added to your watchlist even if it is not in the lists.</div>`;
+ const v=r.verdict,h=r.holders,m=h?.metrics,col=LV_COL[v.level];
+ const watched=isWatched(r);
+ const card=(k,val,cls="")=>`<div class="card"><div class="k">${k}</div><div class="v ${cls}">${val}</div></div>`;
+ const reasons=[...(v.reasons||[]),...(h?.risk?.reasons||[])];
+ const sec=Object.entries(r.security||{}).map(([k,val])=>`<span class="chip good" style="background:#171d2b;color:var(--mute)">${esc(k)}: ${esc(val)}</span>`).join("");
+ return form+`<div class="card" style="border-color:${col};margin-bottom:12px">
+  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span class="sym" style="font-size:20px">${esc(r.symbol||"")}</span><span class="m">${esc(r.name||"")}</span><span class="chain">${EMOJI[r.chain]||""} ${esc(r.chain)}</span>
+  <span class="heat" style="background:${col}22;color:${col}">${esc(v.label)}</span><span class="spacer"></span>
+  <button class="btn" data-addwatch="1">${watched?"★ In watchlist (remove)":"☆ Add to watchlist"}</button>
+  <a href="${gmgn(r.chain,r.address)}" target="_blank" rel="noopener">GMGN↗</a> · <a href="${dex(r.chain,r.address)}" target="_blank" rel="noopener">DexScreener↗</a></div>
+  <p><code>${esc(r.address)}</code> <button class="btn" data-copy="${esc(r.address)}">copy</button></p>
+  ${reasons.length?reasons.map(x=>`<div class="${v.level==="clear"?"reason":"flag"}">${v.level==="clear"?"•":"⚠"} ${esc(x)}</div>`).join(""):'<div class="reason">No red flags raised by the checks.</div>'}
+  <div style="margin-top:8px">${sec}</div></div>
+ <div class="cards">${card("Holders",r.holder_count==null?"—":Number(r.holder_count).toLocaleString())}${card("Price",r.price_usd==null?"—":"$"+Number(r.price_usd).toPrecision(4))}${card("Δ 5m / 1h",pct(r.change?.["5m"])+" / "+pct(r.change?.["1h"]))}
+  ${card("Mkt cap",money(r.market_cap_usd))}${card("Liquidity",money(r.liquidity_usd))}${card("Volume 24h",money(r.volume_24h_usd))}
+  ${m?card("Top 10 hold",pc(m.top10_pct),m.top10_pct>=.5?"down":"")+card("Bought (market)",pc(m.bought_pct),"up")+card("Received (transfer)",pc(m.received_pct),m.received_pct>=.2?"down":"")+card("Bundlers hold",pc(m.bundler_pct),m.bundler_pct>=.2?"down":"")+card("Biggest linked cluster",pc(m.largest_cluster_pct)+" · "+m.largest_cluster_wallets+" wallets",m.largest_cluster_pct>=.2?"down":"")+card("Bubblemap risk",h.risk.score+"/100",h.risk.level==="danger"?"down":h.risk.level==="caution"?"":"up"):""}</div>
+ ${h?`<h3>Bubble map <span class="m" style="font-size:12px">(top ${m.listed_holders} holders, ${pc(m.coverage_pct)} of supply · bubble = % of supply)</span></h3>
+ <div class="wrap" style="padding:8px"><svg id="bubbles" viewBox="0 0 900 520" style="width:100%;height:auto;background:#0e131c;border-radius:8px"></svg>
+ <div style="padding:6px 4px;font-size:12px;color:var(--mute)">${[["bought","bought on market"],["received","received (amber ring)"]].map(([k,l])=>`<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ORIGIN_COL[k]}"></span> ${l}</span>`).join("")}${["dev","bundler","insider","sniper","smart_money","kol","pool"].map(k=>`<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ROLE_COL[k]}"></span> ${k.replace("_"," ")}</span>`).join("")}<span><span style="color:#5b9dff">◆</span> same funder · <span style="color:#f2b544">◆</span> same token sender</span></div></div>
+ <div class="card" style="margin:10px 0" id="bsel">${selPanel()}</div>
+ <h3>Holders</h3><div class="wrap"><table><thead><tr><th class="l">#</th><th class="l">Wallet</th><th>% supply</th><th class="l">How it got the token</th><th class="l">Funded by</th><th class="l">Roles</th><th>Cluster</th></tr></thead><tbody>${h.nodes.map(n=>`<tr class="row" data-sel="${esc(n.address)}">
+  <td class="l m">${n.rank}</td><td class="l"><code>${esc(short(n.address))}</code>${n.name?` <span class="m">${esc(n.name)}</span>`:""}</td><td>${pc(n.pct)}</td>
+  <td class="l"><b style="color:${ORIGIN_COL[n.origin]}">${esc(n.origin==="pool"?"pool / LP":n.origin)}</b>${n.received_from?` from <code>${esc(short(n.received_from))}</code>`:""}${n.bought_usd?` <span class="m">(${money(n.bought_usd)})</span>`:""}</td>
+  <td class="l m">${n.funded_by?`<code>${esc(short(n.funded_by))}</code>`:"—"}</td><td class="l">${n.roles.map(x=>`<span class="chip" style="background:${ROLE_COL[x]}33;color:${ROLE_COL[x]}">${esc(x)}</span>`).join("")}</td><td>${n.cluster?"#"+n.cluster:""}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">GMGN returned no holder list for this token, so the bubble map is unavailable.</div>`}`}
+
+function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
- const fn={hot:renderHot,smart:renderSmart,alerts:renderAlerts,watch:renderWatch}[state.tab];
- $("#main").innerHTML=fn();
+ const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ const keepInput=fromLoad&&state.tab==="inspect";
+ if(!keepInput){$("#main").innerHTML=fn();if(state.tab==="inspect")drawBubbles()}
  const st=state.data.status,tg=state.data.tg;
  const age=a=>a==null?"waiting":a+"s ago";
  const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");
@@ -200,7 +288,7 @@ async function load(){
  const jobs={hot:"/discovery/hot?limit=100",status:"/discovery/status",tg:"/telegram/status",alerts:"/alerts?limit=100",watch:"/watchlist",
   tokens:`/smart-money/tokens?window_minutes=${w}`,feed:"/smart-money/feed?limit=200",wallets:`/smart-money/wallets?window_minutes=${Math.max(w,60)}`};
  await Promise.all(Object.entries(jobs).map(async([k,p])=>{try{const d=await get(p);state.data[k]=d.rows||d}catch(e){}}));
- render()}
+ render(true)}
 
 document.addEventListener("click",async e=>{
  const t=e.target;
@@ -214,6 +302,16 @@ document.addEventListener("click",async e=>{
   await fetch(url,{method:isWatched(r)?"DELETE":"POST"});toast(isWatched(r)?"Removed":"Pinned");state.data.watch=await get("/watchlist");return render()}
  const uw=t.closest("[data-unwatch]");if(uw){const[c,a]=uw.dataset.unwatch.split("|");await fetch(`/watchlist/${c}/${a}`,{method:"DELETE"});state.data.watch=await get("/watchlist");return render()}
  const cp=t.closest("[data-copy]");if(cp)return copy(cp.dataset.copy);
+ if(t.closest("#igo")){const v=$("#iq").value;if(!isAddr(v))return toast("That is not a contract address");return runInspect(v,$("#ichain").value)}
+ const sl=t.closest("[data-sel]");if(sl&&state.tab==="inspect"){state.insp.sel=sl.dataset.sel;drawBubbles();$("#bsel").innerHTML=selPanel();$("#bsel").scrollIntoView({block:"nearest"});return}
+ if(t.closest("[data-addwatch]")){const r=state.insp.report;if(!r)return;
+  if(isWatched(r)){await fetch(`/watchlist/${r.chain}/${r.address}`,{method:"DELETE"});toast("Removed")}
+  else{await fetch(`/watchlist?chain=${r.chain}&address=${encodeURIComponent(r.address)}&symbol=${encodeURIComponent(r.symbol||"")}`,{method:"POST"});fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});toast("Added to watchlist")}
+  state.data.watch=await get("/watchlist");return render()}
+ if(t.closest("#wadd")){const v=$("#wq").value.trim();if(!isAddr(v))return toast("Paste a valid contract address");
+  toast("Checking…");try{const rr=await fetch(`/token/inspect?address=${encodeURIComponent(v)}`);const d=await rr.json();if(!rr.ok)throw new Error(d.detail||rr.status);
+   await fetch(`/watchlist?chain=${d.chain}&address=${encodeURIComponent(d.address)}&symbol=${encodeURIComponent(d.symbol||"")}`,{method:"POST"});fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});
+   state.data.watch=await get("/watchlist");toast(`${d.symbol||"Token"} added — ${d.verdict.label}`);render()}catch(e){toast("Could not add: "+(e.message||e))}return}
  if(t.closest("#drawerClose")){$("#drawer").classList.remove("open");return}
  const row=t.closest("tr.row");if(row)openDrawer(row.dataset.src,+row.dataset.i);
 });
@@ -235,6 +333,8 @@ function openDrawer(src,i){
  <h3>Risk</h3>${(r.flags||[]).map(x=>`<div class="flag">⚠ ${esc(x)}</div>`).join("")||'<div class="up">No risk flags raised</div>'}`;
  $("#drawer").classList.add("open")}
 $("#q").addEventListener("input",e=>{state.q=e.target.value;render()});
+$("#q").addEventListener("keydown",e=>{if(e.key==="Enter"&&isAddr(state.q)){state.insp.q=state.q.trim();runInspect(state.q,state.insp.chain)}});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="iq"&&isAddr(e.target.value))runInspect(e.target.value,$("#ichain")?.value)});
 $("#safe").addEventListener("change",e=>{state.safe=e.target.checked;render()});
 $("#refresh").addEventListener("click",()=>{cd=15;load()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")$("#drawer").classList.remove("open")});

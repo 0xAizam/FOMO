@@ -30,8 +30,9 @@ MOVE_ALERT_PERCENT = 10.0
 
 def canonical_chain(chain: str | None) -> str:
     """Accept gmgn-cli ids and the UI's names; store the canonical form."""
-    return {"eth": "eth", "ethereum": "eth", "sol": "sol", "solana": "sol",
-            "base": "base", "bsc": "bsc"}.get(str(chain or "").lower(), "sol")
+    name = str(chain or "").strip().lower()
+    aliases = {"ethereum": "eth", "solana": "sol", "binance-smart-chain": "bsc"}
+    return aliases.get(name, name) or "sol"
 
 
 async def add_token(session: AsyncSession, chain: str, address: str,

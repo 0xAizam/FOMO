@@ -22,6 +22,7 @@ from app.services import smart_money as sm
 from app.telegram.formatter import (
     format_alert_row,
     format_hot_list,
+    format_inspection,
     format_smart_list,
     format_wallets,
     money,
@@ -40,6 +41,8 @@ HELP = (
     "/wallets — most active smart wallets\n"
     "/feed — latest smart-money trades\n"
     "/alerts — recent alerts\n"
+    "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
+    "/watch &lt;contract&gt; — add any token to your watchlist · /unwatch &lt;contract&gt;\n"
     "/watchlist — your pinned tokens\n"
     "/status — data freshness\n"
     "/mute · /unmute — stop or resume push alerts\n\n"
@@ -340,6 +343,85 @@ class TelegramHub:
                 "<b>🔔 Recent alerts</b>\n" + "\n".join(format_alert_row(a) for a in rows)
                 if rows else "No alerts yet."
             )
+
+        async def inspect(address: str) -> dict[str, Any]:
+            from app.providers.gmgn import GmgnClient
+            from app.services.inspector import inspect_token
+
+            client = GmgnClient(
+                command=self.settings.gmgn_cli_command,
+                request_timeout_seconds=self.settings.gmgn_request_timeout_seconds,
+                auto_install=False,
+            )
+            try:
+                return await inspect_token(client, self.settings, address)
+            finally:
+                await client.aclose()
+
+        def parse_address(command: CommandObject | None) -> str | None:
+            from app.services.inspector import address_kind
+
+            text = ((command.args if command else "") or "").strip().split()
+            return text[0] if text and address_kind(text[0]) else None
+
+        @router.message(Command("check"))
+        async def check(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            address = parse_address(command)
+            if not address:
+                await message.answer("Usage: <code>/check &lt;token contract address&gt;</code>")
+                return
+            await message.answer("🔎 Checking… (about 5-10 seconds)")
+            try:
+                report = await inspect(address)
+            except Exception as exc:
+                await message.answer(f"❌ Could not read that token: {escape_html(str(exc))[:200]}")
+                return
+            await message.answer(format_inspection(report))
+
+        @router.message(Command("watch"))
+        async def watch(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            address = parse_address(command)
+            if not address:
+                await message.answer("Usage: <code>/watch &lt;token contract address&gt;</code>")
+                return
+            try:
+                report = await inspect(address)
+            except Exception as exc:
+                await message.answer(f"❌ Could not read that token: {escape_html(str(exc))[:200]}")
+                return
+            from app.services import watchlist_service
+
+            async with self._session_factory() as session:
+                await watchlist_service.add_token(
+                    session, report["chain"], report["address"], report.get("symbol"), "added from Telegram",
+                )
+                await session.commit()
+            await message.answer(
+                f"⭐ <b>{escape_html(str(report.get('symbol') or ''))}</b> ({report['chain']}) added to the watchlist.\n"
+                + escape_html(report["verdict"]["label"])
+            )
+
+        @router.message(Command("unwatch"))
+        async def unwatch(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            address = parse_address(command)
+            if not address:
+                await message.answer("Usage: <code>/unwatch &lt;token contract address&gt;</code>")
+                return
+            from app.services import watchlist_service
+
+            removed = False
+            async with self._session_factory() as session:
+                for item in await watchlist_service.list_items(session):
+                    if item.address.lower() == address.lower():
+                        removed = await watchlist_service.remove_token(session, item.chain, item.address) or removed
+                await session.commit()
+            await message.answer("✅ Removed from the watchlist." if removed else "ℹ️ That token is not on the watchlist.")
 
         @router.message(Command("watchlist"))
         async def watchlist(message: Message) -> None:

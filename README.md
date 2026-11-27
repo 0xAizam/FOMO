@@ -25,6 +25,30 @@ contains no secrets** — you bring your own free API keys (see [Setup](#setup))
 * **Tokenized stocks hidden** – "NVIDIA • Robinhood Token", "SpaceX - Backpack Securities",
   xStocks etc. are filtered out of every list and alert.
 
+### Token inspector (search any contract, Bubblemap-style holder map)
+
+Paste **any contract address** (dashboard tab **🔍 Inspector**, the search box + Enter, or
+`/check <contract>` in Telegram) – it does not have to be in the lists. You get:
+
+* a plain verdict: **DANGER / CAUTION / "no red flags found"** (never "safe"), with the reasons,
+* the **holder count** and market data,
+* the hard-stop security checks (honeypot, taxes, mint/freeze authority, rug ratio, …),
+* a **bubble map** of the top 100 holders: bubble size = % of supply, colour = role (dev, bundler,
+  sniper, insider, smart money, KOL, pool/LP) with an amber ring for wallets that **received** their
+  tokens instead of buying them,
+* for every holder **how it got the token**: *bought on the market* or *received from wallet X*,
+  plus which wallet funded it with gas. Wallets sharing a funder or a token sender are linked into
+  **clusters** (◆ markers) – a big linked cluster is the classic "one person, many wallets" scam sign,
+* a transparent **holder-risk score 0–100**: every point is listed with its reason (linked cluster
+  ≥ 10/20/30 % of supply, bundlers ≥ 10/20/40 %, received-by-transfer ≥ 20/40 %, top 10 ≥ 35/50 %,
+  creator/dev ≥ 5/10 %, insiders, snipers, fresh wallets). ≥ 55 = danger, ≥ 15 = caution.
+
+Add the token to your **watchlist** from the same page (or paste a contract in the Watchlist tab,
+or `/watch <contract>` / `/unwatch <contract>` in Telegram). Limits: GMGN returns the top 100
+holders only, so the map covers the biggest wallets; some tokens return no holder list at all and
+are then marked "holder data unavailable". All GMGN requests share one rate limit across the app,
+the bot and the worker (pausing automatically if GMGN asks for it).
+
 ### Signals used
 
 | Signal | Source | Key |
@@ -238,6 +262,26 @@ Robinhood Chain و Elysium. خروجی در یک **اپ دسکتاپ**، یک **
 
 > امتیاز فقط برای غربال‌گری است، **توصیهٔ مالی یا سیگنال خرید نیست.** قبل از هر کاری خودتان
 > قرارداد، نقدینگی و هولدرها را بررسی کنید.
+
+## جستجوی قرارداد (Inspector) و نقشهٔ حباب هولدرها
+
+هر **آدرس قرارداد** را (تب **🔍 Inspector**، یا کادر جستجو + Enter، یا `/check <قرارداد>` در تلگرام) بچسبانید؛
+لازم نیست توکن در لیست‌ها باشد. نتیجه:
+
+* حکم ساده: **خطر / احتیاط / «پرچم قرمزی پیدا نشد»** (هرگز «امن» نمی‌گوید) همراه با دلیل‌ها،
+* **تعداد هولدرها** و دادهٔ بازار،
+* بررسی‌های امنیتی سخت (هانی‌پات، مالیات، mint/freeze، rug و …)،
+* **نقشهٔ حباب** ۱۰۰ هولدر اول: اندازهٔ حباب = درصد از عرضه، رنگ = نقش (دولوپر، bundler، اسنایپر، اینسایدر،
+  smart money، KOL، استخر) و حلقهٔ نارنجی برای کیف‌پول‌هایی که توکن را **دریافت کرده‌اند** و نخریده‌اند،
+* برای هر هولدر مشخص است **چطور توکن را به دست آورده**: *خرید از بازار* یا *دریافت از ولت X* و اینکه چه
+  ولتی به او کارمزد (gas) داده. ولت‌هایی که فرستندهٔ توکن یا تأمین‌کنندهٔ یکسان دارند در یک **خوشه** به هم وصل
+  می‌شوند (نشانگر ◆) — خوشهٔ بزرگ یعنی «یک نفر با چند ولت» که نشانهٔ کلاسیک اسکم است،
+* **امتیاز ریسک هولدرها از ۰ تا ۱۰۰** با دلیل هر امتیاز. ۵۵ به بالا = خطر، ۱۵ به بالا = احتیاط.
+
+از همان صفحه می‌توانید توکن را به **واچ‌لیست** اضافه کنید (یا در تب Watchlist قرارداد را بچسبانید، یا در تلگرام
+`/watch <قرارداد>` و `/unwatch <قرارداد>`). محدودیت: GMGN فقط ۱۰۰ هولدر اول را می‌دهد و بعضی توکن‌ها اصلاً لیست
+هولدر ندارند (پیام «holder data unavailable»). همهٔ درخواست‌های GMGN بین اپ، ربات و worker یک سقف مشترک دارند
+و اگر GMGN بخواهد، خودکار مکث می‌کنند.
 
 ## نصب روی ویندوز (ساده‌ترین راه)
 

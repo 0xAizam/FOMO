@@ -36,6 +36,86 @@ INSTALL_COMMAND = ("npm", "install", "-g", "gmgn-cli")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+_RATE_FILE = Path(__file__).resolve().parents[2] / ".runtime" / "gmgn_rate.json"
+MAX_QUEUE_WAIT_SECONDS = 25
+
+
+def _shared_reserve(spacing: float) -> float:
+    """Reserve the next request slot across ALL processes (API, worker, bot).
+
+    Returns how long the caller must sleep. Raises GmgnProviderError when GMGN has told us
+    to back off (ban) or the queue is too long, instead of piling more requests on top.
+    State lives in a small JSON file guarded by an OS file lock.
+    """
+    import json
+
+    _RATE_FILE.parent.mkdir(exist_ok=True)
+    with open(_RATE_FILE, "a+") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        return 0.0  # never block forever on the lock
+                    time.sleep(0.02)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            handle.seek(0)
+            try:
+                state = json.loads(handle.read() or "{}")
+            except ValueError:
+                state = {}
+            now = time.time()
+            ban_until = float(state.get("ban_until", 0))
+            if ban_until > now:
+                raise GmgnProviderError(
+                    f"GMGN rate limit active: wait {int(ban_until - now) + 1}s "
+                    "(too many requests; the app pauses automatically)."
+                )
+            slot = max(now, float(state.get("last", 0)) + spacing)
+            if slot - now > MAX_QUEUE_WAIT_SECONDS:
+                raise GmgnProviderError("GMGN request queue is full; try again in a few seconds.")
+            state["last"] = slot
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps(state))
+            handle.flush()
+            return slot - now
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _shared_ban(seconds: float) -> None:
+    """Record a ban reported by GMGN so every process stops sending requests."""
+    import json
+
+    try:
+        _RATE_FILE.parent.mkdir(exist_ok=True)
+        with open(_RATE_FILE, "a+") as handle:
+            handle.seek(0)
+            try:
+                state = json.loads(handle.read() or "{}")
+            except ValueError:
+                state = {}
+            state["ban_until"] = max(float(state.get("ban_until", 0)), time.time() + seconds + 2)
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps(state))
+    except OSError:
+        pass
+
+
 class GmgnProviderError(RuntimeError):
     """The gmgn-cli tool is missing, failed, or returned unreadable data."""
 
@@ -200,7 +280,11 @@ class GmgnClient:
         request_timeout_seconds: float = 60,
         min_spacing_seconds: float = MIN_REQUEST_SPACING_SECONDS,
         auto_install: bool = True,
+        shared_limit: bool | None = None,
     ) -> None:
+        # Share one request budget across processes (production default spacing only;
+        # tests that pass a tiny spacing stay hermetic).
+        self.shared_limit = (min_spacing_seconds >= MIN_REQUEST_SPACING_SECONDS) if shared_limit is None else shared_limit
         self.command = command
         self.request_timeout_seconds = request_timeout_seconds
         self.min_spacing_seconds = min_spacing_seconds
@@ -230,6 +314,10 @@ class GmgnClient:
             if wait > 0:
                 await asyncio.sleep(wait)
             self._last_call = time.monotonic()
+        if self.shared_limit:
+            wait = await asyncio.to_thread(_shared_reserve, self.min_spacing_seconds)
+            if wait > 0:
+                await asyncio.sleep(wait)
 
     async def _ensure_installed(self) -> None:
         if await cli_available(self.command):
@@ -268,6 +356,14 @@ class GmgnClient:
         if returncode != 0:
             self.error_count += 1
             tail = " ".join(stderr.split())[-200:]
+            ban = re.search(r"~(\d+)s remaining", stderr) or re.search(r"RATE_LIMIT_(?:BANNED|EXCEEDED)", stderr)
+            if ban:
+                seconds = float(ban.group(1)) if ban.groups() and ban.group(1) else 30.0
+                _shared_ban(seconds)
+                raise GmgnProviderError(
+                    f"GMGN rate limit hit - pausing {int(seconds)}s. Lower SAFETY_LOOKUPS_PER_CYCLE or "
+                    "GMGN_CHAINS, or upgrade your GMGN plan."
+                )
             if "GMGN_API_KEY" in stderr or "api key" in stderr.lower() or "401" in stderr or "403" in stderr:
                 raise GmgnProviderError(
                     "gmgn-cli rejected the request: set a valid GMGN_API_KEY "

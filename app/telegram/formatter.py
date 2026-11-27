@@ -151,3 +151,46 @@ def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
         lines.append(f"<code>{escape(payload['address'])}</code>")
         lines.append(token_links(payload.get("chain"), payload["address"]))
     return "\n".join(lines)
+
+
+ORIGIN_LABEL = {"bought": "bought", "received": "received", "pool": "pool/LP", "unknown": "?"}
+VERDICT_ICON = {"danger": "🔴", "caution": "🟡", "clear": "🟢"}
+
+
+def format_inspection(report: dict[str, Any]) -> str:
+    verdict = report["verdict"]
+    chain = report.get("chain")
+    name = escape(str(report.get("symbol") or report.get("name") or short(report.get("address"))))
+    lines = [
+        f"{VERDICT_ICON.get(verdict['level'], '')} <b>{name}</b> <i>{escape(str(chain))}</i> — {escape(verdict['label'])}",
+        f"Price {report.get('price_usd') and f'${report['price_usd']:.6g}' or '—'} · MC {money(report.get('market_cap_usd'))} · "
+        f"Liq {money(report.get('liquidity_usd'))} · Vol24h {money(report.get('volume_24h_usd'))}",
+        f"👥 Holders: <b>{report.get('holder_count') if report.get('holder_count') is not None else '—'}</b>",
+    ]
+    if verdict["reasons"]:
+        lines.append("⚠️ " + escape("; ".join(verdict["reasons"][:5])))
+    sec = report.get("security") or {}
+    if sec:
+        lines.append("🔐 " + escape(", ".join(f"{k}={v}" for k, v in list(sec.items())[:6])))
+    holders = report.get("holders")
+    if holders:
+        m = holders["metrics"]
+        lines.append(
+            f"🫧 Bubblemap risk <b>{holders['risk']['score']}/100</b> ({holders['risk']['level']}): "
+            f"top10 {m['top10_pct']:.0%} · bundlers {m['bundler_pct']:.0%} · received {m['received_pct']:.0%} · "
+            f"bought {m['bought_pct']:.0%} · biggest linked cluster {m['largest_cluster_pct']:.0%} "
+            f"({m['largest_cluster_wallets']} wallets)"
+        )
+        for reason in holders["risk"]["reasons"][:4]:
+            lines.append("  " + escape(reason))
+        lines.append("<b>Top holders</b>")
+        for node in [n for n in holders["nodes"] if "pool" not in n["roles"]][:6]:
+            origin = ORIGIN_LABEL.get(node["origin"], node["origin"])
+            if node["origin"] == "received" and node.get("received_from"):
+                origin += f" from <code>{escape(short(node['received_from']))}</code>"
+            roles = f" [{escape(','.join(node['roles']))}]" if node["roles"] else ""
+            lines.append(f"{node['rank']}. <code>{escape(short(node['address']))}</code> {node['pct']:.1%} — {origin}{roles}")
+    if report.get("address"):
+        lines.append(f"<code>{escape(report['address'])}</code>")
+        lines.append(token_links(chain, report["address"]))
+    return "\n".join(lines)[:4000]
