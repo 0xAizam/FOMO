@@ -121,8 +121,9 @@ async def run() -> None:
                             session, settings, gmgn_client, public, alert_service
                         )
                         LOGGER.info(
-                            "Discovery: %s candidates, %s ranked, %s new alerts, %s stocks hidden",
+                            "Discovery: %s candidates, %s ranked, %s alerts, %s stocks / %s unsafe / %s unverified hidden",
                             found["candidates"], found["ranked"], found["alerts"], found["stocks_hidden"],
+                            found["unsafe_hidden"], found["unverified_hidden"],
                         )
                     except Exception:
                         LOGGER.exception("discovery refresh failed; skipping this window")

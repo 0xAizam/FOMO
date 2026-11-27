@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -24,6 +25,8 @@ from app.services.alert_service import AlertService
 from app.services.stocks import is_tokenized_stock, parse_symbols
 
 STOCKS_KEY = "stock_addresses"
+SECURITY_KEY = "security_cache"
+BLOCKED_TTL_SECONDS = 6 * 3600  # a scam stays blocked for hours even if GMGN data flickers
 
 LOGGER = logging.getLogger(__name__)
 
@@ -266,6 +269,14 @@ async def recent_trades(
     if limit:
         query = query.limit(limit)
     trades = [trade_to_dict(row) for row in (await session.scalars(query)).all()]
+    if settings.safety_filter:
+        blocked = await blocked_keys(session)
+        if blocked:
+            trades = [
+                t for t in trades
+                if f"{t['chain']}:{t['token_address'] if t['chain'] == 'sol' else t['token_address'].lower()}"
+                not in blocked
+            ]
     if settings.exclude_stocks or extra:
         trades = [
             t for t in trades
@@ -275,6 +286,16 @@ async def recent_trades(
             )
         ]
     return trades
+
+
+async def blocked_keys(session: AsyncSession) -> set[str]:
+    """Cache keys ("chain:address") of tokens currently known to be unsafe."""
+    stored, _ = await load_snapshot(session, SECURITY_KEY)
+    now = time.time()
+    return {
+        k for k, v in (stored or {}).items()
+        if v.get("status") == "blocked" and now - v.get("ts", 0) < BLOCKED_TTL_SECONDS
+    }
 
 
 async def save_snapshot(session: AsyncSession, key: str, payload: Any) -> None:
@@ -330,9 +351,17 @@ async def refresh_smart_money(
     await save_snapshot(session, "smart_money_tokens", tokens[:100])
 
     if alert_service is not None:
+        from app.services.safety import SafetyChecker  # local import: safety imports this module
+
+        checker = SafetyChecker(session, settings, client, lookups=8)
+        await checker.load()
         for row in tokens:
             if row["level"] not in ("strong", "very_strong") or "smart money exiting" in row["flags"]:
                 continue
+            if settings.safety_filter:
+                verdict = await checker.check({"chain": row["chain"], "address": row["address"]})
+                if verdict.status != "ok":
+                    continue  # never push an alert for a token that is unsafe or not yet verified
             event = {
                 "type": "GMGN_SMART_MONEY",
                 "chain": row["chain"], "address": row["address"], "symbol": row["symbol"],
@@ -349,4 +378,6 @@ async def refresh_smart_money(
             )
             if created:
                 alerts += 1
+    if alert_service is not None:
+        await checker.save()
     return {"fetched": fetched, "new_trades": added, "tokens": len(tokens), "alerts": alerts, "errors": errors}

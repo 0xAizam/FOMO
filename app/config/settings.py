@@ -102,6 +102,18 @@ class Settings(BaseSettings):
     discovery_min_liquidity_usd: float = Field(default=5000, ge=0)
     # Tokenized stocks / ETFs (e.g. "NVIDIA • Robinhood Token") are hidden by default.
     exclude_stocks: bool = True
+    # Safety gate: honeypots / scams are removed from every list and alert. Thresholds
+    # follow GMGN's own scoring card (danger column).
+    safety_filter: bool = True
+    safety_max_rug_ratio: float = Field(default=0.30, ge=0, le=1)
+    safety_max_tax: float = Field(default=0.10, ge=0, le=1)
+    safety_max_top10: float = Field(default=0.50, ge=0, le=1)
+    safety_max_bundler: float = Field(default=0.50, ge=0, le=1)
+    safety_max_snipers: int = Field(default=30, ge=0)
+    # Hide tokens whose security could not be checked yet (GMGN chains only).
+    safety_hide_unverified: bool = True
+    safety_lookups_per_cycle: int = Field(default=15, ge=0, le=60)
+    safety_cache_minutes: int = Field(default=30, ge=1)
     # Desktop app: keep the API + worker (and Telegram alerts) running after the window closes.
     keep_running_in_background: bool = False
     # Extra tickers to hide, comma-separated (e.g. "TSLA,AAPL").

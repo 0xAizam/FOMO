@@ -23,6 +23,7 @@ from app.providers.gmgn import GmgnClient, GmgnProviderError
 from app.providers.public_markets import PublicMarkets
 from app.services.alert_service import AlertService
 from app.services.gmgn_market import _token_row
+from app.services.safety import SafetyChecker
 from app.services.smart_money import (
     STOCKS_KEY,
     aggregate_tokens,
@@ -146,6 +147,8 @@ def score_candidate(candidate: dict[str, Any], min_liquidity: float = 5000) -> d
         reasons.append(f"{len(groups)} independent signals agree")
 
     # --- risk adjustments ---
+    if candidate.get("security_status") == "unverified":
+        flags.append("unverified security")
     if candidate.get("is_honeypot"):
         flags.append("HONEYPOT")
         score = min(score, 10)
@@ -323,6 +326,27 @@ async def refresh_discovery(
         ]:
             del pool[key]
             hidden_stocks += 1
+    unsafe = unverified_hidden = 0
+    if settings.safety_filter:
+        checker = SafetyChecker(session, settings, client)
+        await checker.load()
+        # best candidates first, so the lookup budget is spent where it matters
+        order = sorted(
+            pool.items(), key=lambda kv: score_candidate(kv[1], settings.discovery_min_liquidity_usd)["heat"],
+            reverse=True,
+        )
+        for key, candidate in order:
+            verdict = await checker.check(candidate)
+            candidate["security_status"] = verdict.status
+            if verdict.status == "blocked":
+                del pool[key]
+                unsafe += 1
+            elif verdict.status == "unverified" and (
+                settings.safety_hide_unverified and candidate["chain"] in settings.gmgn_chain_list
+            ):
+                del pool[key]
+                unverified_hidden += 1
+        await checker.save()
     ranking = build_ranking(pool, settings.discovery_min_liquidity_usd)[:100]
     await save_snapshot(session, "hot_tokens", ranking)
 
@@ -332,6 +356,8 @@ async def refresh_discovery(
         for row in ranking:
             if row["heat"] < settings.discovery_alert_score or "HONEYPOT" in row["flags"]:
                 continue
+            if settings.safety_filter and row.get("security_status") != "ok":
+                continue  # alerts only for tokens whose security was actually checked
             event = {
                 "type": "GMGN_HOT_TOKEN",
                 "chain": row["chain"], "address": row["address"], "symbol": row.get("symbol"),
@@ -348,4 +374,5 @@ async def refresh_discovery(
             )
             if created:
                 alerts += 1
-    return {"candidates": len(pool), "ranked": len(ranking), "alerts": alerts, "stocks_hidden": hidden_stocks}
+    return {"candidates": len(pool), "ranked": len(ranking), "alerts": alerts, "stocks_hidden": hidden_stocks,
+            "unsafe_hidden": unsafe, "unverified_hidden": unverified_hidden}

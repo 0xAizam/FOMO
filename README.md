@@ -49,8 +49,22 @@ Smart-money strength ladder: **weak** (one KOL / single wallet) → **medium** (
 or one full position open) → **strong** (≥ `SMART_MONEY_CLUSTER_MIN_WALLETS` smart wallets) →
 **very strong** (a cluster plus a KOL plus a full open and no exits).
 
+### Safety filter (honeypots and scams are removed, not just flagged)
+
+Before anything is shown or alerted, every token passes a hard gate based on GMGN's own scoring
+card. A token is **dropped** if it has any of: honeypot / cannot-sell, blacklist function, buy or
+sell tax > 10 %, rug ratio > 30 %, wash trading, SOL mint or freeze authority still active,
+top-10 holders > 50 %, bundlers > 50 %, more than 30 snipers, or liquidity below
+`DISCOVERY_MIN_LIQUIDITY_USD`. Tokens that only came from public feeds or smart-money trades are
+checked with `gmgn-cli token security` (cached) and stay hidden until verified. **Alerts and Telegram
+messages are only sent for tokens whose security was actually checked.** Blocked tokens are also
+removed from the smart-money lists. Tune it with the `SAFETY_*` variables in `.env`.
+
+Elysium tokens GMGN does not return security data for are shown with an `unverified security` flag
+and never trigger alerts.
+
 > The score is a **screening aid, not financial advice or a buy signal.** Always check the
-> contract, liquidity and holders yourself.
+> contract, liquidity and holders yourself. A filter reduces scams, it cannot catch every rug.
 
 ---
 

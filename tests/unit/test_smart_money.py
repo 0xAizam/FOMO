@@ -104,6 +104,10 @@ class FakeClient(GmgnClient):
     def __init__(self):
         super().__init__(auto_install=False)
 
+    async def token_security(self, chain, address):  # never hit the real CLI in tests
+        return {"honeypot": 0, "is_honeypot": None, "buy_tax": "0", "sell_tax": "0",
+                "renounced_mint": True, "renounced_freeze_account": True, "top_10_holder_rate": "0.1"}
+
     async def track_trades(self, kind, chain="sol", limit=100, side=None):
         if kind == "kol":
             return [raw(wallet="kol1", tags=["kol"])]

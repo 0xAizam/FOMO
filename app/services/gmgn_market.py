@@ -62,16 +62,39 @@ def _token_row(chain: str, row: dict[str, Any]) -> dict[str, Any]:
         "created_at": row.get("created_at") or token.get("created_at"),
         # Risk / quality fields GMGN returns on trending rows (None if absent).
         "rug_ratio": _number(row.get("rug_ratio")),
-        "is_honeypot": bool(row.get("is_honeypot")) if row.get("is_honeypot") is not None else None,
-        "is_wash_trading": bool(row.get("is_wash_trading")) if row.get("is_wash_trading") is not None else None,
+        "is_honeypot": _flag(row.get("is_honeypot")),
+        "is_wash_trading": _flag(row.get("is_wash_trading")),
         "bundler_rate": _number(row.get("bundler_rate")),
         "top10_holder_rate": _number(row.get("top_10_holder_rate")),
+        "buy_tax": row.get("buy_tax") if row.get("buy_tax") not in (None, "") else None,
+        "sell_tax": row.get("sell_tax") if row.get("sell_tax") not in (None, "") else None,
+        "renounced_mint": row.get("renounced_mint"),
+        "renounced_freeze_account": row.get("renounced_freeze_account"),
+        "honeypot": row.get("honeypot"),
         "sniper_count": row.get("sniper_count") if isinstance(row.get("sniper_count"), int) else None,
         "hot_level": row.get("hot_level") if isinstance(row.get("hot_level"), int) else None,
         "buys": row.get("buys") if isinstance(row.get("buys"), int) else None,
         "sells": row.get("sells") if isinstance(row.get("sells"), int) else None,
         "open_timestamp": row.get("open_timestamp") if isinstance(row.get("open_timestamp"), int) else None,
     }
+
+
+def _flag(value: Any) -> bool | None:
+    """GMGN flags arrive as 0/1, true/false or 'yes'/'no'/'unknown' (trenches rows).
+
+    'unknown' / empty must stay None - treating any non-empty string as true marked
+    clean tokens as honeypots.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"yes", "true", "1"}:
+            return True
+        if text in {"no", "false", "0"}:
+            return False
+        return None
+    return bool(value)
 
 
 def _number(value: Any) -> float | None:
