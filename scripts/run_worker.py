@@ -15,69 +15,120 @@ from app.database.session import SessionLocal, engine  # noqa: E402
 from app.monitoring.deduplication import RedisDeduplicator  # noqa: E402
 from app.providers.factory import create_provider  # noqa: E402
 from app.providers.gmgn import GmgnClient  # noqa: E402
+from app.providers.public_markets import PublicMarkets  # noqa: E402
 from app.services.alert_service import AlertService  # noqa: E402
+from app.services.discovery import refresh_discovery  # noqa: E402
 from app.services.emerging_service import find_emerging_traders  # noqa: E402
-from app.services.gmgn_market import refresh_market  # noqa: E402
+from app.services.fomo_site_service import FomoSiteService  # noqa: E402
 from app.services.gmgn_service import enrich_wallets  # noqa: E402
 from app.services.ingestion_service import IngestionService  # noqa: E402
 from app.services.onchain_service import scan_wallets  # noqa: E402
+from app.services.smart_money import refresh_smart_money  # noqa: E402
 from app.services.watchlist_service import refresh_watchlist  # noqa: E402
-from app.telegram.bot import TelegramNotifier  # noqa: E402
+from app.telegram.bot import TelegramHub  # noqa: E402
 from app.utils.logging import configure_logging  # noqa: E402
 
 LOGGER = logging.getLogger("worker")
+_LOCK_HANDLE = None
+
+
+def acquire_single_instance() -> bool:
+    """Only one worker may run: two would double every alert and GMGN call."""
+    global _LOCK_HANDLE
+    lock_dir = Path(__file__).resolve().parents[1] / ".runtime"
+    lock_dir.mkdir(exist_ok=True)
+    handle = open(lock_dir / "worker.lock", "a+")  # noqa: SIM115 - held for the process lifetime
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return False
+    _LOCK_HANDLE = handle
+    return True
 
 
 async def run() -> None:
     settings = get_settings()
-    provider = create_provider(settings)
+    legacy = settings.fomo_pipeline_enabled
+    provider = create_provider(settings) if legacy else None
+    public = PublicMarkets() if settings.public_feeds_enabled else None
+    hub = TelegramHub(settings, SessionLocal)
+    await hub.load_chats() if hub.enabled else None
     alert_service = AlertService(
         deduplicator=RedisDeduplicator(settings.redis_url, settings.alert_cooldown_seconds),
-        notifier=TelegramNotifier(settings),
+        notifier=hub,
     )
+    bot_task = asyncio.create_task(hub.run_polling()) if hub.enabled else None
     gmgn_client = GmgnClient(
         command=settings.gmgn_cli_command,
         request_timeout_seconds=settings.gmgn_request_timeout_seconds,
     ) if settings.gmgn_enabled else None
+    fomo_site = FomoSiteService(settings) if settings.fomo_site_enabled else None
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     last_onchain_scan = 0.0
     last_gmgn_enrich = 0.0
-    last_gmgn_market = 0.0
+    last_smart_money = 0.0
+    last_discovery = 0.0
     last_watchlist = 0.0
+    last_fomo_site = 0.0
     try:
         while True:
             # Every stage runs inside its own try/except: a hung or failing
             # GMGN call (or the provider) must never kill the loop — a dead
             # loop silently froze alerts and all market feeds for hours.
             async with SessionLocal() as session:
-                try:
-                    await IngestionService(
-                        LeaderboardCollector(provider), provider,
-                        detail_limit=settings.detail_collection_limit,
-                        concurrency=settings.max_concurrent_provider_requests,
-                        alert_service=alert_service,
-                        alert_threshold=settings.watchlist_score_threshold,
-                        confidence_threshold=settings.watchlist_confidence_threshold,
-                    ).collect_leaderboard(session)
-                    await session.commit()
-                except Exception:
-                    LOGGER.exception("leaderboard collection failed; retrying next cycle")
+                if legacy:
+                    try:
+                        await IngestionService(
+                            LeaderboardCollector(provider), provider,
+                            detail_limit=settings.detail_collection_limit,
+                            concurrency=settings.max_concurrent_provider_requests,
+                            alert_service=alert_service,
+                            alert_threshold=settings.watchlist_score_threshold,
+                            confidence_threshold=settings.watchlist_confidence_threshold,
+                        ).collect_leaderboard(session)
+                        await session.commit()
+                    except Exception:
+                        LOGGER.exception("leaderboard collection failed; retrying next cycle")
                 # GMGN stages run BEFORE the slow on-chain scan: the scan walks
                 # 50 wallets across 3 chains and can take 15+ minutes with
                 # provider fallbacks; if it ran first it would starve the
                 # market feeds that generate the Alerts tab.
                 if gmgn_client is not None:
-                    if time.monotonic() - last_gmgn_market >= settings.gmgn_market_interval_seconds:
+                    if time.monotonic() - last_smart_money >= settings.smart_money_interval_seconds:
                         try:
-                            market = await refresh_market(session, settings, gmgn_client)
+                            sm = await refresh_smart_money(session, settings, gmgn_client, alert_service)
                             LOGGER.info(
-                                "GMGN market radar: %s feeds, %s new alerts",
-                                market["feeds"], market["alerts"],
+                                "Smart money: %s rows fetched, %s new trades, %s tokens, %s alerts, %s errors",
+                                sm["fetched"], sm["new_trades"], sm["tokens"], sm["alerts"], sm["errors"],
                             )
                         except Exception:
-                            LOGGER.exception("GMGN market refresh failed; skipping this window")
-                        last_gmgn_market = time.monotonic()
+                            LOGGER.exception("smart-money refresh failed; skipping this window")
+                        last_smart_money = time.monotonic()
+                        await session.commit()
+                if time.monotonic() - last_discovery >= settings.gmgn_market_interval_seconds:
+                    try:
+                        found = await refresh_discovery(
+                            session, settings, gmgn_client, public, alert_service
+                        )
+                        LOGGER.info(
+                            "Discovery: %s candidates, %s ranked, %s new alerts, %s stocks hidden",
+                            found["candidates"], found["ranked"], found["alerts"], found["stocks_hidden"],
+                        )
+                    except Exception:
+                        LOGGER.exception("discovery refresh failed; skipping this window")
+                    last_discovery = time.monotonic()
+                    await session.commit()
+                if gmgn_client is not None and legacy:
                     if time.monotonic() - last_gmgn_enrich >= settings.gmgn_enrich_interval_seconds:
                         try:
                             summary = await enrich_wallets(session, settings, gmgn_client)
@@ -89,6 +140,7 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("GMGN enrichment failed; skipping this window")
                         last_gmgn_enrich = time.monotonic()
+                if gmgn_client is not None:
                     if time.monotonic() - last_watchlist >= settings.watchlist_interval_seconds:
                         try:
                             watched = await refresh_watchlist(session, settings, gmgn_client, alert_service)
@@ -104,41 +156,66 @@ async def run() -> None:
                     # without waiting for the multi-minute on-chain scan that
                     # follows in the same loop iteration.
                     await session.commit()
-                if settings.chain_scan_enabled and time.monotonic() - last_onchain_scan >= settings.chain_scan_interval_seconds:
+                if legacy and settings.chain_scan_enabled and time.monotonic() - last_onchain_scan >= settings.chain_scan_interval_seconds:
                     try:
                         await scan_wallets(session, settings)
                     except Exception:
                         LOGGER.exception("on-chain scan failed; skipping this window")
                     last_onchain_scan = time.monotonic()
                     await session.commit()
-                try:
-                    emerging = await find_emerging_traders(session, settings, 50)
-                    for item in emerging:
-                        await alert_service.create_alert(
-                            session, item["trader"]["id"], "EMERGING_WHALE", item,
-                            f"{item['history_points']}:{item['score_change']}:{item['emerging_status']}",
-                        )
-                except Exception:
-                    LOGGER.exception("emerging-trader scan failed; skipping this window")
-                if provider.capabilities().get("alerts"):
+                if legacy:
+                    try:
+                        emerging = await find_emerging_traders(session, settings, 50)
+                        for item in emerging:
+                            await alert_service.create_alert(
+                                session, item["trader"]["id"], "EMERGING_WHALE", item,
+                                f"{item['history_points']}:{item['score_change']}:{item['emerging_status']}",
+                            )
+                    except Exception:
+                        LOGGER.exception("emerging-trader scan failed; skipping this window")
+                if fomo_site is not None and fomo_site.watch_handles():
+                    if time.monotonic() - last_fomo_site >= settings.fomo_site_watch_interval_seconds:
+                        try:
+                            refreshed = await fomo_site.refresh_watchlist(session)
+                            LOGGER.info(
+                                "fomo-site watch refresh: %s profiles, %s failures",
+                                sum(1 for item in refreshed if "error" not in item),
+                                sum(1 for item in refreshed if "error" in item),
+                            )
+                        except Exception:
+                            LOGGER.exception("fomo-site watch refresh failed; skipping this window")
+                        last_fomo_site = time.monotonic()
+                        await session.commit()
+                if provider is not None and provider.capabilities().get("alerts"):
                     try:
                         for event in await provider.get_alerts(50):
                             await alert_service.create_provider_alert(session, event)
                     except Exception:
                         LOGGER.exception("provider alert pull failed; skipping this window")
                 await session.commit()
-            await asyncio.sleep(settings.leaderboard_interval_seconds)
+            await asyncio.sleep(min(settings.leaderboard_interval_seconds, 10))
     finally:
+        if bot_task is not None:
+            bot_task.cancel()
+            await asyncio.gather(bot_task, return_exceptions=True)
+        await hub.aclose()
         close = getattr(provider, "aclose", None)
         if close:
             await close()
+        if public is not None:
+            await public.aclose()
         if gmgn_client is not None:
             await gmgn_client.aclose()
+        if fomo_site is not None:
+            await fomo_site.aclose()
         await engine.dispose()
 
 
 if __name__ == "__main__":
     configure_logging(get_settings().log_level)
+    if not acquire_single_instance():
+        LOGGER.info("Another worker is already running; exiting.")
+        raise SystemExit(0)
     try:
         asyncio.run(run())
     except KeyboardInterrupt:

@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
+    # Comma-separated Telegram usernames allowed to use the bot (without @). Empty = owner chat only.
+    telegram_allowed_users: str = ""
     fomo_base_url: str = "https://fomo.family/"
     crawl_url: str = "https://fomoapi.io/"
     crawl_leaderboard_window: str = "24h"
@@ -79,6 +81,58 @@ class Settings(BaseSettings):
     gmgn_default_chain: str = "sol"
     # Watchlist: pinned tokens are re-queried on this clock (default 5 minutes).
     watchlist_interval_seconds: int = Field(default=300, ge=30)
+
+    # ---- Token discovery (the main purpose of the app) ----
+    # Comma-separated chains scanned for trending tokens and smart-money buys.
+    gmgn_chains: str = "sol,bsc,base,robinhood,elysium"
+    # The old FOMO leaderboard/whale pipeline is OFF by default; the app now
+    # finds tokens through GMGN and public market feeds instead.
+    fomo_pipeline_enabled: bool = False
+    # Keyless public feeds (DexScreener boosts, GeckoTerminal trending pools).
+    public_feeds_enabled: bool = True
+    public_feeds_interval_seconds: int = Field(default=120, ge=30)
+    smart_money_interval_seconds: int = Field(default=45, ge=15)
+    smart_money_trade_limit: int = Field(default=100, ge=10, le=200)
+    smart_money_window_minutes: int = Field(default=60, ge=5, le=1440)
+    smart_money_min_trade_usd: float = Field(default=50, ge=0)
+    smart_money_cluster_min_wallets: int = Field(default=3, ge=2)
+    smart_money_retention_hours: int = Field(default=48, ge=1)
+    # A hot token whose heat score reaches this value raises an alert.
+    discovery_alert_score: float = Field(default=65, ge=0, le=100)
+    discovery_min_liquidity_usd: float = Field(default=5000, ge=0)
+    # Tokenized stocks / ETFs (e.g. "NVIDIA • Robinhood Token") are hidden by default.
+    exclude_stocks: bool = True
+    # Desktop app: keep the API + worker (and Telegram alerts) running after the window closes.
+    keep_running_in_background: bool = False
+    # Extra tickers to hide, comma-separated (e.g. "TSLA,AAPL").
+    exclude_symbols: str = ""
+
+    @property
+    def chain_list(self) -> list[str]:
+        allowed = {"sol", "bsc", "base", "eth", "robinhood", "arc", "stable", "elysium"}
+        chains = [c.strip().lower() for c in self.gmgn_chains.split(",") if c.strip()]
+        return [c for c in dict.fromkeys(chains) if c in allowed] or [self.gmgn_default_chain]
+
+    @property
+    def gmgn_chain_list(self) -> list[str]:
+        """Chains GMGN itself supports (Elysium is covered by public feeds only)."""
+        supported = {"sol", "bsc", "base", "eth", "robinhood", "arc", "stable"}
+        return [c for c in self.chain_list if c in supported]
+
+    # Optional logged-in fomo.family profile scraper. Reads /profile/{handle} with
+    # the user's own Google account and only when explicitly enabled.
+    fomo_site_enabled: bool = False
+    fomo_site_base_url: str = "https://fomo.family"
+    fomo_site_google_email: str | None = None
+    fomo_site_google_password: str | None = None
+    fomo_site_storage_dir: str = ".fomo-site-session"
+    fomo_site_headless: bool = True
+    fomo_site_render_timeout_seconds: float = Field(default=45, gt=0)
+    fomo_site_request_delay_seconds: float = Field(default=5, ge=0)
+    fomo_site_cache_seconds: int = Field(default=300, ge=0)
+    fomo_site_max_pages: int = Field(default=100, ge=1, le=500)
+    fomo_site_watch_handles: str = ""
+    fomo_site_watch_interval_seconds: int = Field(default=3600, ge=300)
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

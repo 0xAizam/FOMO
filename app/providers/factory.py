@@ -2,10 +2,14 @@ from app.config.settings import Settings
 from app.providers.base import BaseProvider
 from app.providers.crawl import CrawlProvider
 from app.providers.fomo import FomoProvider
+from app.providers.fomo_site import FomoSiteProvider
 from app.providers.mock import MockProvider
 
 CRAWL_NAMES = {"crawl", "fomo-crawl", "browser"}
 API_NAMES = {"fomo", "fomoapi"}
+# fomo-site reads profile pages with the user's own logged-in session; it is
+# only offered as a DATA_PROVIDER for profile-focused runs, never the default.
+SITE_NAMES = {"fomo-site"}
 
 
 def create_provider(settings: Settings) -> BaseProvider:
@@ -31,7 +35,24 @@ def create_provider(settings: Settings) -> BaseProvider:
             settings.request_timeout_seconds,
             settings.rate_limit_per_second,
         )
+    if provider_name in SITE_NAMES:
+        if not settings.fomo_site_enabled:
+            raise ValueError(
+                "DATA_PROVIDER=fomo-site requires FOMO_SITE_ENABLED=true in .env"
+            )
+        return FomoSiteProvider(
+            base_url=settings.fomo_site_base_url,
+            google_email=settings.fomo_site_google_email,
+            google_password=settings.fomo_site_google_password,
+            storage_dir=settings.fomo_site_storage_dir,
+            headless=settings.fomo_site_headless,
+            executable_path=settings.browser_executable_path,
+            render_timeout_seconds=settings.fomo_site_render_timeout_seconds,
+            request_delay_seconds=settings.fomo_site_request_delay_seconds,
+            cache_seconds=settings.fomo_site_cache_seconds,
+            max_pages=settings.fomo_site_max_pages,
+        )
     raise ValueError(
         f"Unsupported DATA_PROVIDER: {settings.data_provider}. "
-        f"Use crawl, mock, or {'/'.join(sorted(API_NAMES))}."
+        f"Use crawl, mock, {'/'.join(sorted(API_NAMES))}, or fomo-site."
     )

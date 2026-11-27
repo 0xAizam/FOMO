@@ -48,13 +48,16 @@ def _resolve_command(name: str) -> str:
     return resolved or name
 
 
-async def _run_process(command: tuple[str, ...], timeout_seconds: float) -> tuple[int, str, str]:
+async def _run_process(
+    command: tuple[str, ...], timeout_seconds: float, env: dict[str, str] | None = None,
+) -> tuple[int, str, str]:
     argv = (command[0], *command[1:]) if os.name != "nt" else (_resolve_command(command[0]), *command[1:])
     process = await asyncio.create_subprocess_exec(
         *argv,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         creationflags=NO_WINDOW,
+        env=env,
     )
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout_seconds)
@@ -256,7 +259,11 @@ class GmgnClient:
         await self._respect_rate_limit()
         self.invocation_count += 1
         command = (self.command, *args, "--raw")
-        returncode, stdout, stderr = await _run_process(command, self.request_timeout_seconds)
+        env = dict(os.environ)
+        key = _load_api_key()
+        if key:
+            env.setdefault("GMGN_API_KEY", key)  # a key in the project .env reaches the CLI too
+        returncode, stdout, stderr = await _run_process(command, self.request_timeout_seconds, env)
         self.last_exit_code = returncode
         if returncode != 0:
             self.error_count += 1
@@ -313,8 +320,38 @@ class GmgnClient:
         # top level (that's why the Hot Searches tab used to show blank names).
         rows = self._unwrap_list(payload)
         if rows and all(isinstance(row, dict) and isinstance(row.get("tokens"), list) for row in rows):
-            rows = [token for block in rows for token in block["tokens"]]
+            flat = []
+            for block in rows:
+                for token in block["tokens"]:
+                    # Keep the block's chain: hot-searches mixes chains.
+                    if isinstance(token, dict) and not token.get("chain") and block.get("chain"):
+                        token = {**token, "chain": block["chain"]}
+                    flat.append(token)
+            rows = flat
         return [row for row in rows if isinstance(row, dict)]
+
+    # ---- smart money / KOL tracking ----
+
+    async def track_trades(
+        self, kind: str, chain: str = "sol", limit: int = 100, side: str | None = None
+    ) -> list[dict]:
+        """Real-time trades of GMGN-tagged `smartmoney` or `kol` wallets."""
+        if kind not in {"smartmoney", "kol"}:
+            raise ValueError("kind must be 'smartmoney' or 'kol'")
+        args = ["track", kind, "--chain", chain, "--limit", str(limit)]
+        if side:
+            args.extend(["--side", side])
+        payload = await self.raw(*args)
+        rows = payload.get("list") if isinstance(payload, dict) else None
+        if rows is None:
+            rows = self._unwrap_list(payload)
+        return [row for row in rows if isinstance(row, dict)]
+
+    async def track_smartmoney(self, chain: str = "sol", limit: int = 100, side: str | None = None) -> list[dict]:
+        return await self.track_trades("smartmoney", chain, limit, side)
+
+    async def track_kol(self, chain: str = "sol", limit: int = 100, side: str | None = None) -> list[dict]:
+        return await self.track_trades("kol", chain, limit, side)
 
     async def market_kline(self, chain: str, address: str, resolution: str = "1m") -> list[dict]:
         payload = await self.raw(
@@ -428,21 +465,29 @@ class GmgnClient:
         return flags
 
 
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
 def _api_key_present() -> bool:
     """Whether a GMGN API key is configured (process env or project .env)."""
+    return bool(_load_api_key())
+
+
+def _load_api_key() -> str | None:
+    """The GMGN key from the process environment or the project .env (never logged)."""
     if os.environ.get("GMGN_API_KEY"):
-        return True
-    env_file = Path(__file__).resolve().parents[2] / ".env"
+        return os.environ["GMGN_API_KEY"]
+    env_file = _ENV_FILE
     if not env_file.exists():
-        return False
+        return None
     try:
         for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
             key, _, value = raw.partition("=")
             if key.strip() == "GMGN_API_KEY" and value.strip():
-                return True
+                return value.strip().strip("\"'")
     except OSError:
-        return False
-    return False
+        return None
+    return None
 
 
 def describe_setup(command: str = "gmgn-cli") -> dict[str, Any]:
@@ -451,7 +496,7 @@ def describe_setup(command: str = "gmgn-cli") -> dict[str, Any]:
         "cli_command": command,
         "cli_found": shutil.which(command) is not None,
         "api_key_set": _api_key_present(),
-        "supported_chains": ["sol", "bsc", "base", "eth"],
+        "supported_chains": ["sol", "bsc", "base", "eth", "robinhood", "arc", "stable"],
     }
 
 

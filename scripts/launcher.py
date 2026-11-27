@@ -29,6 +29,7 @@ API_URL = "http://127.0.0.1:8000"
 REFRESH_SECONDS = 30
 ALERT_REFRESH_SECONDS = 30
 RADAR_REFRESH_SECONDS = 300
+DISCOVERY_REFRESH_SECONDS = 30
 WATCHLIST_REFRESH_SECONDS = 300
 
 # ---- palette -----------------------------------------------------------------
@@ -209,7 +210,7 @@ ALERT_ICONS = {
 }
 
 CHAIN_ICONS = {"sol": "◎", "solana": "◎", "bsc": "◆", "binance-smart-chain": "◆",
-               "base": "▲", "eth": "Ξ", "ethereum": "Ξ"}
+               "base": "▲", "eth": "Ξ", "ethereum": "Ξ", "robinhood": "🪶", "elysium": "✦"}
 
 
 def alert_icon(alert_type: Any) -> str:
@@ -718,6 +719,13 @@ class Section:
 
 
 SECTIONS = [
+    Section("Track User", [
+        Action("track_user", "Track a fomo.family trader",
+               "Read one fomo.family profile with your logged-in session: open positions,\n"
+               "the closed history with P&L, and recent swaps. Google login is requested in\n"
+               "the dialog and only needed when the saved session has expired.",
+               builtin="open_track_user", primary=True, glyph="◉"),
+    ]),
     Section("Research", [
         Action("research", "Start research",
                "Scan every public widget in one pass — the leaderboard for 24h, 7d, 30d and "
@@ -863,7 +871,12 @@ class Launcher(tk.Tk):
         self.next_alert_refresh: float | None = None
         self.radar_fetching = False
         self.next_radar_refresh: float | None = None
+        self.discovery_fetching = False
+        self.next_discovery_refresh: float | None = time.monotonic() + 4
         self.dashboard_rows: list[dict] = []
+        self.tracked_profiles: dict[str, dict] = {}
+        self._tracked_detail_fetching = False
+        self.track_fetching: set[str] = set()
         self.last_update: float | None = None
         self.next_refresh: float | None = None
         self.api_start_attempts = 0
@@ -878,6 +891,7 @@ class Launcher(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(60, self._drain)
         self.after(1000, self._tick)
+        self.after(200, self._load_tracked)
         if self.demo:
             self._load_demo()
         else:
@@ -1077,12 +1091,15 @@ class Launcher(tk.Tk):
                 e.widget.configure(bg=BG, fg=MUTED)
 
         for key, label in (
+            ("hot", "Hot Tokens"),
+            ("smart", "Smart Money"),
             ("leaderboard", "Leaderboard"),
             ("movers", "Movers"),
             ("flow", "Whale Flow"),
             ("alerts", "Alerts"),
             ("tokens", "Token Rankings"),
             ("radar", "GMGN Radar"),
+            ("tracked", "Tracked Users"),
             ("logs", "System Logs"),
         ):
             self.tab_frames[key] = tk.Frame(main, bg=BG)
@@ -1093,7 +1110,7 @@ class Launcher(tk.Tk):
             button.bind("<Enter>", lambda e, k=key: on_enter(e, k), add="+")
             button.bind("<Leave>", lambda e, k=key: on_leave(e, k), add="+")
             self.tab_buttons[key] = button
-        hint = tk.Label(bar, text="Ctrl+1…7 switch tabs", bg=BG, fg=FAINT, font=(FONT, 8))
+        hint = tk.Label(bar, text="Ctrl+1…9 switch tabs", bg=BG, fg=FAINT, font=(FONT, 8))
         hint.pack(side="right", padx=6)
         tk.Frame(main, bg=BORDER_SOFT, height=1).pack(fill="x", pady=(0, 0))
 
@@ -1102,14 +1119,17 @@ class Launcher(tk.Tk):
         # tab bar stays readable.
         self.tab_frames["token_move"] = self.tab_frames["flow"]
 
+        self._build_hot(self.tab_frames["hot"])
+        self._build_smart(self.tab_frames["smart"])
         self._build_leaderboard(self.tab_frames["leaderboard"])
         self._build_movers(self.tab_frames["movers"])
         self._build_flow(self.tab_frames["flow"])
         self._build_alerts(self.tab_frames["alerts"])
         self._build_tokens(self.tab_frames["tokens"])
         self._build_radar(self.tab_frames["radar"])
+        self._build_tracked(self.tab_frames["tracked"])
         self._build_logs(self.tab_frames["logs"])
-        self._show_tab("leaderboard")
+        self._show_tab("hot")
 
     def _show_tab(self, key: str) -> None:
         self.active_tab = key
@@ -1126,13 +1146,15 @@ class Launcher(tk.Tk):
             self.after(30, table.redraw)
 
     def _bind_shortcuts(self) -> None:
-        """Ctrl+1…7 jumps between tabs; Escape closes any hover card."""
+        """Ctrl+1…8 jumps between tabs; Escape closes any hover card."""
         tab_order = [key for key, _label in (
+            ("hot", "Hot Tokens"), ("smart", "Smart Money"),
             ("leaderboard", "Leaderboard"), ("movers", "Movers"), ("flow", "Whale Flow"),
             ("alerts", "Alerts"), ("tokens", "Token Rankings"),
-            ("radar", "GMGN Radar"), ("logs", "System Logs"),
+            ("radar", "GMGN Radar"), ("tracked", "Tracked Users"),
+            ("logs", "System Logs"),
         )]
-        for index, key in enumerate(tab_order, start=1):
+        for index, key in enumerate(tab_order[:9], start=1):
             self.bind(f"<Control-Key-{index}>", lambda _e, k=key: self._show_tab(k))
         self.bind("<Escape>", self._dismiss_popups)
 
@@ -1730,6 +1752,609 @@ class Launcher(tk.Tk):
             lines.append(("Contract", str(row.get("address")), ACCENT))
         return lines
 
+    # ---------- Hot Tokens + Smart Money tabs ----------
+
+    def _flag_text(self, row: dict) -> str:
+        flags = row.get("flags") or []
+        return "; ".join(flags) if flags else "clean"
+
+    def _chain_buttons(self, header: tk.Frame, var: tk.StringVar, apply) -> dict[str, tk.Label]:
+        buttons: dict[str, tk.Label] = {}
+
+        def pick(value: str) -> None:
+            var.set(value)
+            for name, button in buttons.items():
+                button.configure(fg=TEXT if name == value else MUTED, bg=PANEL if name == value else BG)
+            apply()
+
+        for value in ("elysium", "robinhood", "base", "bsc", "sol", "all"):
+            button = tk.Label(header, text=value.upper(), bg=BG, fg=MUTED, font=(FONT_BOLD, 8),
+                              padx=8, pady=2, cursor="hand2")
+            button.pack(side="right")
+            button.bind("<Button-1>", lambda _e, v=value: pick(v))
+            buttons[value] = button
+        pick(var.get())
+        return buttons
+
+    def _build_hot(self, parent: tk.Frame) -> None:
+        header = tk.Frame(parent, bg=BG)
+        header.pack(fill="x", pady=(0, 6))
+        self.hot_status = tk.Label(header, text="Hot tokens - waiting for the worker's first cycle",
+                                   bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.hot_status.pack(side="left")
+        self.hot_rows: list[dict] = []
+        self.hot_chain = tk.StringVar(value="all")
+        self.hot_safe = tk.BooleanVar(value=False)
+        safe = tk.Checkbutton(header, text="hide risky", variable=self.hot_safe, bg=BG, fg=MUTED,
+                              selectcolor=PANEL, activebackground=BG, activeforeground=TEXT,
+                              font=(FONT, 8), command=lambda: self._apply_hot_filter())
+        safe.pack(side="right", padx=6)
+        self._chain_buttons(header, self.hot_chain, lambda: self._apply_hot_filter())
+
+        def heat_pill(r: dict) -> tuple[str, str, str]:
+            heat = float(r.get("heat") or 0)
+            fg, bg = (GOLD, GOLD_DIM) if heat >= 75 else (GREEN, GREEN_DIM) if heat >= 55 else (
+                AMBER, AMBER_DIM) if heat >= 35 else (MUTED, PANEL2)
+            return f"{heat:.0f}", bg, fg
+
+        def pct(key: str):
+            return lambda r: (f"{trend_arrow(r.get(key))} {r.get(key):+.1f}%" if r.get(key) is not None else "—")
+
+        columns = [
+            Column("heat", "Heat", 64, "center", pill=heat_pill, sort=lambda r: r.get("heat")),
+            Column("symbol", "Token", 120, "w", bold=True),
+            Column("watch", "★", 34, "center", click=True, bold=True,
+                   text=lambda r: "★" if r.get("_watched") else "☆",
+                   color=lambda r: GOLD if r.get("_watched") else FAINT),
+            Column("chain", "Chain", 64, "w", size=8,
+                   text=lambda r: f"{chain_icon(r.get('chain'))} {r.get('chain') or '—'}", color=lambda r: MUTED),
+            Column("change_5m", "Δ 5m", 78, "e", text=pct("change_5m"),
+                   color=lambda r: pnl_color(r.get("change_5m")), sort=lambda r: r.get("change_5m")),
+            Column("change_1h", "Δ 1h", 82, "e", text=pct("change_1h"),
+                   color=lambda r: pnl_color(r.get("change_1h")), sort=lambda r: r.get("change_1h")),
+            Column("market_cap_usd", "Mkt Cap", 88, "e", text=lambda r: money_compact(r.get("market_cap_usd")),
+                   sort=lambda r: r.get("market_cap_usd")),
+            Column("liquidity_usd", "Liquidity", 88, "e", text=lambda r: money_compact(r.get("liquidity_usd")),
+                   sort=lambda r: r.get("liquidity_usd")),
+            Column("volume_usd", "Volume", 88, "e", text=lambda r: money_compact(r.get("volume_usd")),
+                   sort=lambda r: r.get("volume_usd")),
+            Column("smart", "Smart $", 70, "e",
+                   text=lambda r: (str((r.get("smart_money") or {}).get("buyers")) if r.get("smart_money") else "—"),
+                   color=lambda r: GREEN if r.get("smart_money") else MUTED,
+                   sort=lambda r: (r.get("smart_money") or {}).get("buyers") or 0,
+                   tooltip=lambda r: "Distinct smart-money/KOL wallets that bought in the window"),
+            Column("signals", "Signals", 64, "e", text=lambda r: str(len(r.get("signal_groups") or [])),
+                   color=lambda r: GREEN if len(r.get("signal_groups") or []) >= 3 else MUTED,
+                   sort=lambda r: len(r.get("signal_groups") or []),
+                   tooltip=lambda r: "Independent sources agreeing: " + ", ".join(r.get("signal_groups") or [])),
+            Column("flags", "Risk", 220, "w", size=8, stretch=True, text=self._flag_text,
+                   color=lambda r: RED if r.get("flags") else GREEN,
+                   tooltip=lambda r: self._flag_text(r)),
+            Column("address", "Address", 130, "w", mono=True, size=8, color=lambda r: MUTED, click=True,
+                   text=lambda r: short_wallet(r.get("address")) if r.get("address") else "—",
+                   tooltip=lambda r: (r.get("address") or "") + "\nclick to copy"),
+            Column("open", "GMGN", 52, "center", text=lambda r: "↗" if r.get("address") else "—",
+                   click=True, color=lambda r: PURPLE if r.get("address") else FAINT, bold=True),
+        ]
+        self.hot_table = self._table(
+            parent, columns,
+            "No hot tokens yet - start the worker (GMGN key set in API settings) and wait ~1 minute",
+            on_click=self._radar_click,
+        )
+        self.hot_table.hover_detail = DetailPopup(self.hot_table.body, self._hot_detail_lines)
+
+    def _hot_detail_lines(self, row: dict) -> list[tuple[str, str, str]]:
+        lines = self._radar_detail_lines(row)
+        lines.insert(1, ("Heat", f"{float(row.get('heat') or 0):.1f} / 100", GOLD))
+        for reason in (row.get("reasons") or [])[:6]:
+            lines.append(("+", reason, GREEN))
+        for flag in row.get("flags") or []:
+            lines.append(("!", flag, RED))
+        return lines
+
+    def _apply_hot_filter(self) -> None:
+        if not hasattr(self, "hot_table"):
+            return
+        rows = self.hot_rows
+        if self.hot_chain.get() != "all":
+            rows = [r for r in rows if r.get("chain") == self.hot_chain.get()]
+        if self.hot_safe.get():
+            rows = [r for r in rows if not r.get("flags")]
+        self.hot_table.set_rows(rows)
+
+    def _build_smart(self, parent: tk.Frame) -> None:
+        header = tk.Frame(parent, bg=BG)
+        header.pack(fill="x", pady=(0, 6))
+        self.smart_status = tk.Label(header, text="Smart money - waiting for the worker's first cycle",
+                                     bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.smart_status.pack(side="left")
+        self.smart_data: dict[str, list[dict]] = {"tokens": [], "feed": [], "wallets": []}
+        self.smart_chain = tk.StringVar(value="all")
+        self.smart_section = tk.StringVar(value="tokens")
+        self.smart_buttons: dict[str, tk.Label] = {}
+        for key, label in (("wallets", "Active wallets"), ("feed", "Live buys/sells"), ("tokens", "Tokens bought")):
+            button = tk.Label(header, text=label, bg=BG, fg=MUTED, font=(FONT_BOLD, 8),
+                              padx=8, pady=2, cursor="hand2")
+            button.pack(side="right")
+            button.bind("<Button-1>", lambda _e, k=key: self._show_smart_section(k))
+            self.smart_buttons[key] = button
+        self._chain_buttons(header, self.smart_chain, lambda: self._show_smart_section(self.smart_section.get()))
+
+        level_colors = {"very_strong": (GOLD, GOLD_DIM), "strong": (GREEN, GREEN_DIM),
+                        "medium": (AMBER, AMBER_DIM), "weak": (MUTED, PANEL2)}
+
+        def level_pill(r: dict) -> tuple[str, str, str]:
+            fg, bg = level_colors.get(r.get("level"), (MUTED, PANEL2))
+            return str(r.get("level") or "").replace("_", " ").upper(), bg, fg
+
+        def side_pill(r: dict) -> tuple[str, str, str]:
+            return ("BUY", GREEN_DIM, GREEN) if r.get("side") == "buy" else ("SELL", RED_DIM, RED)
+
+        def chain_text(r: dict) -> str:
+            return f"{chain_icon(r.get('chain'))} {r.get('chain') or '—'}"
+
+        self.smart_columns = {
+            "tokens": [
+                Column("level", "Signal", 120, "center", pill=level_pill,
+                       sort=lambda r: ["weak", "medium", "strong", "very_strong"].index(r.get("level", "weak"))),
+                Column("score", "Score", 60, "e", sort=lambda r: r.get("score")),
+                Column("symbol", "Token", 120, "w", bold=True),
+                Column("chain", "Chain", 64, "w", size=8, text=chain_text, color=lambda r: MUTED),
+                Column("smart_buyers", "Smart", 56, "e", color=lambda r: GREEN if r.get("smart_buyers") else MUTED,
+                       sort=lambda r: r.get("smart_buyers")),
+                Column("kol_buyers", "KOL", 50, "e", color=lambda r: PURPLE if r.get("kol_buyers") else MUTED,
+                       sort=lambda r: r.get("kol_buyers")),
+                Column("buy_usd", "Bought", 86, "e", text=lambda r: money_compact(r.get("buy_usd")),
+                       color=lambda r: GREEN, sort=lambda r: r.get("buy_usd")),
+                Column("sell_usd", "Sold", 80, "e", text=lambda r: money_compact(r.get("sell_usd")),
+                       color=lambda r: RED if r.get("sell_usd") else MUTED, sort=lambda r: r.get("sell_usd")),
+                Column("net_usd", "Net", 86, "e", text=lambda r: money_compact(r.get("net_usd")),
+                       color=lambda r: pnl_color(r.get("net_usd")), sort=lambda r: r.get("net_usd")),
+                Column("minutes_since_last_buy", "Last buy", 80, "e",
+                       text=lambda r: f"{r.get('minutes_since_last_buy'):.0f}m ago"
+                       if r.get("minutes_since_last_buy") is not None else "—",
+                       sort=lambda r: -(r.get("minutes_since_last_buy") or 0)),
+                Column("flags", "Notes", 200, "w", size=8, stretch=True,
+                       text=lambda r: "; ".join(r.get("flags") or []) or "-",
+                       color=lambda r: AMBER if r.get("flags") else MUTED),
+                Column("address", "Address", 130, "w", mono=True, size=8, color=lambda r: MUTED, click=True,
+                       text=lambda r: short_wallet(r.get("address")) if r.get("address") else "—"),
+                Column("open", "GMGN", 52, "center", text=lambda r: "↗", click=True, color=lambda r: PURPLE, bold=True),
+            ],
+            "feed": [
+                Column("traded_at", "When", 90, "w",
+                       text=lambda r: time_ago(r.get("traded_at")), sort=lambda r: str(r.get("traded_at"))),
+                Column("side", "Side", 70, "center", pill=side_pill),
+                Column("token_symbol", "Token", 120, "w", bold=True),
+                Column("chain", "Chain", 64, "w", size=8, text=chain_text, color=lambda r: MUTED),
+                Column("amount_usd", "Amount", 90, "e", text=lambda r: money_compact(r.get("amount_usd")),
+                       sort=lambda r: r.get("amount_usd")),
+                Column("source", "Type", 90, "w", color=lambda r: PURPLE if r.get("source") == "kol" else GREEN),
+                Column("wallet", "Wallet", 140, "w", mono=True, size=8, click=True, color=lambda r: ACCENT,
+                       text=lambda r: (r.get("wallet_name") or short_wallet(r.get("wallet")))),
+                Column("tags", "Tags", 180, "w", size=8, stretch=True, color=lambda r: MUTED,
+                       text=lambda r: ", ".join(r.get("wallet_tags") or [])),
+                Column("token_address", "Contract", 130, "w", mono=True, size=8, click=True, color=lambda r: MUTED,
+                       text=lambda r: short_wallet(r.get("token_address"))),
+                Column("open", "GMGN", 52, "center", text=lambda r: "↗", click=True, color=lambda r: PURPLE, bold=True),
+            ],
+            "wallets": [
+                Column("name", "Wallet", 150, "w", bold=True, click=True,
+                       text=lambda r: r.get("name") or short_wallet(r.get("wallet")), color=lambda r: ACCENT),
+                Column("chain", "Chain", 64, "w", size=8, text=chain_text, color=lambda r: MUTED),
+                Column("source", "Type", 80, "w", color=lambda r: PURPLE if r.get("source") == "kol" else GREEN),
+                Column("buys", "Buys", 56, "e", color=lambda r: GREEN, sort=lambda r: r.get("buys")),
+                Column("sells", "Sells", 56, "e", color=lambda r: RED if r.get("sells") else MUTED,
+                       sort=lambda r: r.get("sells")),
+                Column("tokens", "Tokens", 64, "e", sort=lambda r: r.get("tokens")),
+                Column("buy_usd", "Bought", 90, "e", text=lambda r: money_compact(r.get("buy_usd")),
+                       sort=lambda r: r.get("buy_usd")),
+                Column("last_trade_at", "Last trade", 90, "w", text=lambda r: time_ago(r.get("last_trade_at")),
+                       sort=lambda r: str(r.get("last_trade_at"))),
+                Column("tags", "Tags", 200, "w", size=8, stretch=True, color=lambda r: MUTED,
+                       text=lambda r: ", ".join(r.get("tags") or [])),
+                Column("wallet", "Address", 140, "w", mono=True, size=8, click=True, color=lambda r: MUTED,
+                       text=lambda r: short_wallet(r.get("wallet"))),
+            ],
+        }
+        self.smart_table = self._table(
+            parent, self.smart_columns["tokens"],
+            "No smart-money trades yet - they appear after the worker's first GMGN cycle",
+            on_click=self._smart_click,
+        )
+        self._show_smart_section("tokens")
+
+    def _show_smart_section(self, key: str) -> None:
+        self.smart_section.set(key)
+        for name, button in self.smart_buttons.items():
+            button.configure(fg=TEXT if name == key else MUTED, bg=PANEL if name == key else BG)
+        if not hasattr(self, "smart_table"):
+            return
+        self.smart_table.columns = self.smart_columns[key]
+        rows = self.smart_data.get(key, [])
+        if self.smart_chain.get() != "all":
+            rows = [r for r in rows if r.get("chain") == self.smart_chain.get()]
+        self.smart_table.set_rows(rows)
+
+    def _smart_click(self, row: dict, col: Column) -> None:
+        address = row.get("address") or row.get("token_address")
+        if col.key == "open" and address:
+            url = gmgn_token_url(row.get("chain"), address)
+            if url:
+                webbrowser.open(url)
+        elif col.key in {"address", "token_address"} and address:
+            self.clipboard_clear()
+            self.clipboard_append(address)
+            self.log(f"Copied contract {short_wallet(address)} to clipboard\n", "ok")
+        elif col.key in {"wallet", "name"} and row.get("wallet"):
+            url = gmgn_wallet_url(row["wallet"])
+            if url:
+                webbrowser.open(url)
+
+    def refresh_discovery(self) -> None:
+        if self.discovery_fetching:
+            return
+        self.discovery_fetching = True
+        threading.Thread(target=self._fetch_discovery, daemon=True).start()
+
+    def _fetch_discovery(self) -> None:
+        feeds: dict[str, object] = {}
+        for key, path in (
+            ("hot", "/discovery/hot?limit=100"),
+            ("tokens", "/smart-money/tokens"),
+            ("feed", "/smart-money/feed?limit=150"),
+            ("wallets", "/smart-money/wallets"),
+        ):
+            try:
+                with urlopen(f"{API_URL}{path}", timeout=10) as response:
+                    feeds[key] = json.loads(response.read().decode("utf-8"))
+            except Exception as exc:
+                feeds[key] = {"_error": str(exc)}
+        self.dashboard_output.put({"_discovery": feeds})
+        self.discovery_fetching = False
+
+    def _render_discovery(self, feeds: dict) -> None:
+        def rows_of(key: str, fallback: list[dict]) -> list[dict]:
+            payload = feeds.get(key)
+            if isinstance(payload, dict) and isinstance(payload.get("rows"), list):
+                return [row for row in payload["rows"] if isinstance(row, dict)]
+            return fallback
+
+        offline = [k for k, v in feeds.items() if isinstance(v, dict) and "_error" in v]
+        self.hot_rows = rows_of("hot", self.hot_rows)
+        watched = {(str(r.get("chain")), str(r.get("address"))) for r in getattr(self, "radar_data", {}).get("watchlist", [])}
+        for row in self.hot_rows:
+            row["_watched"] = (str(row.get("chain")), str(row.get("address"))) in watched
+        for key in ("tokens", "feed", "wallets"):
+            self.smart_data[key] = rows_of(key, self.smart_data[key])
+        hot = feeds.get("hot") if isinstance(feeds.get("hot"), dict) else {}
+        age = hot.get("age_seconds")
+        if offline:
+            text, colour = "API offline - start it from the actions list", AMBER
+        elif age is None:
+            text, colour = "Waiting for the worker's first cycle - press Start worker", AMBER
+        else:
+            text, colour = f"Hot tokens updated {age}s ago · {len(self.hot_rows)} ranked", (
+                GREEN if age < 300 else AMBER)
+        self.hot_status.configure(text=text, fg=colour)
+        self.smart_status.configure(
+            text=f"Smart money: {len(self.smart_data['tokens'])} tokens · {len(self.smart_data['feed'])} recent trades",
+            fg=GREEN if self.smart_data["feed"] else MUTED)
+        self._apply_hot_filter()
+        self._show_smart_section(self.smart_section.get())
+
+    # ---------- Tracked Users tab ----------
+
+    def _build_tracked(self, parent: tk.Frame) -> None:
+        header = tk.Frame(parent, bg=BG)
+        header.pack(fill="x", pady=(0, 6))
+        self.tracked_status = tk.Label(
+            header, text="fomo.family profiles you track — add one with the Track User button",
+            bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.tracked_status.pack(side="left")
+
+        columns = [
+            Column("handle", "Trader", 120, "w", bold=True,
+                   text=lambda r: (f"… fetching @{r.get('handle')}" if r.get("fetching")
+                                   else f"@{r.get('handle')}"),
+                   color=lambda r: MUTED if r.get("fetching") else ACCENT,
+                   tooltip=lambda r: f"Open the token breakdown for @{r.get('handle')}"),
+            Column("totalTrades", "Trades", 62, "e",
+                   text=lambda r: num_compact(r.get("totalTrades")) if r.get("totalTrades") is not None else ("…" if r.get("fetching") else "—"),
+                   tooltip=lambda r: "Total trades on the fomo profile header"),
+            Column("open", "Open", 54, "e", text=lambda r: str(r.get("openCount", 0)),
+                   tooltip=lambda r: "Open positions on the profile"),
+            Column("closed", "Closed read", 82, "e",
+                   text=lambda r: f"{num_compact(r.get('closedCount'))}"
+                                  + (f"/{num_compact(r.get('totalTrades'))}" if r.get("totalTrades") else ""),
+                   tooltip=lambda r: "Closed rows scraped; fomo's panel shows only the most recent ones"),
+            Column("winrate", "Win rate", 72, "e",
+                   text=lambda r: f"{r.get('winRatePct'):.1f}%" if r.get("winRatePct") is not None else "—",
+                   color=lambda r: GREEN if (r.get("winRatePct") or 0) >= 50 else AMBER),
+            Column("realized", "Realized PnL", 104, "e",
+                   text=lambda r: money_compact(r.get("realizedPnlUsd")),
+                   color=lambda r: pnl_color(r.get("realizedPnlUsd")),
+                   sort=lambda r: r.get("realizedPnlUsd") or 0),
+            Column("unrealized", "Unrealized PnL", 104, "e",
+                   text=lambda r: money_compact(r.get("unrealizedPnlUsd")),
+                   color=lambda r: pnl_color(r.get("unrealizedPnlUsd")),
+                   sort=lambda r: r.get("unrealizedPnlUsd") or 0),
+            Column("top_win", "Best trade", 104, "w",
+                   text=lambda r: (f"{r.get('topWinToken')} {money_compact(r.get('topWinPnl'))}"
+                                   if r.get("topWinToken") else "—"),
+                   color=lambda r: GREEN if r.get("topWinToken") else MUTED),
+            Column("top_loss", "Worst trade", 104, "w",
+                   text=lambda r: (f"{r.get('topLossToken')} {money_compact(r.get('topLossPnl'))}"
+                                   if r.get("topLossToken") else "—"),
+                   color=lambda r: RED if r.get("topLossToken") else MUTED),
+            Column("detail", "Details", 70, "center", click=True, color=lambda r: ACCENT, bold=True,
+                   text=lambda r: "View trades" if not r.get("fetching") else "waiting…",
+                   tooltip=lambda r: f"Per-token breakdown for @{r.get('handle')} (buys, sells, PnL per token)"),
+            Column("refresh", "⟳", 40, "center", click=True, color=lambda r: ACCENT, bold=True,
+                   text=lambda r: "⟳" if r.get("handle") not in self.track_fetching else "…",
+                   tooltip=lambda r: f"Re-sync @{r.get('handle')}"),
+            Column("profile", "FOMO", 48, "center", text=lambda r: "↗", click=True,
+                   color=lambda r: ACCENT, bold=True,
+                   tooltip=lambda r: f"Open https://fomo.family/profile/{str(r.get('handle') or '').lstrip('@')}"),
+            Column("remove", "✕", 36, "center", click=True, color=lambda r: RED, bold=True,
+                   text=lambda r: "✕",
+                   tooltip=lambda r: f"Remove @{r.get('handle')} from the tracked list"),
+        ]
+        self.tracked_table = self._table(
+            parent, columns, "No tracked users yet — use the “Track a fomo.family trader” card in the sidebar.",
+            on_click=self._tracked_click,
+            on_double=lambda row, _col: self.show_tracked_detail(row),
+        )
+
+    def _tracked_click(self, row: dict, column: Column) -> None:
+        column_name = column.key
+        handle = str(row.get("handle") or "")
+        if not handle:
+            return
+        if column_name == "profile":
+            webbrowser.open(f"https://fomo.family/profile/{quote(handle.lstrip('@'))}")
+        elif column_name == "detail":
+            self.show_tracked_detail(row)
+        elif column_name == "remove":
+            self._remove_tracked(handle)
+        elif column_name in {"refresh", "handle"}:
+            self._start_track_sync(handle, None, None)
+
+    def show_tracked_detail(self, row: dict) -> None:
+        """Open the per-token breakdown window (buys, sells, realized/unrealized
+        PnL per token + the raw swap list) from stored API data."""
+        handle = str(row.get("handle") or "").lstrip("@")
+        if not handle:
+            return
+        if getattr(self, "_tracked_detail_fetching", False):
+            return
+        self._tracked_detail_fetching = True
+        self.log(f"Loading token breakdown for @{handle}...\n", "muted")
+        threading.Thread(target=self._fetch_tracked_detail, args=(handle,), daemon=True).start()
+
+    def _open_detail_for(self, handle: str | None) -> None:
+        """Auto-open the breakdown window right after a sync finishes."""
+        if not handle:
+            return
+        self._open_detail_for_handle = str(handle).lstrip("@")
+        threading.Thread(target=self._fetch_detail_for_auto, daemon=True).start()
+
+    def _fetch_detail_for_auto(self) -> None:
+        handle = getattr(self, "_open_detail_for_handle", "")
+        try:
+            with urlopen(f"{API_URL}/fomo-site/profile/{quote(handle)}", timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            self.dashboard_output.put({"_tracked_detail": payload})
+        except Exception as exc:
+            self.dashboard_output.put({
+                "_log": f"Auto-opening the breakdown for @{handle} failed: {exc}\n",
+                "_log_tag": "fail",
+            })
+
+    def _fetch_tracked_detail(self, handle: str) -> None:
+        try:
+            with urlopen(f"{API_URL}/fomo-site/profile/{quote(handle)}", timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            self.dashboard_output.put({"_tracked_detail": payload})
+        except Exception as exc:
+            detail = ""
+            if hasattr(exc, "read"):
+                try:
+                    detail = json.loads(exc.read().decode("utf-8")).get("detail", "")
+                except Exception:
+                    pass
+            self.dashboard_output.put({"_log": f"Breakdown for @{handle} failed: {detail or exc}\n", "_log_tag": "fail"})
+        finally:
+            self._tracked_detail_fetching = False
+
+    def _render_tracked_detail(self, payload: dict) -> None:
+        """Per-token detail window for one tracked profile."""
+        handle = payload.get("handle") or ""
+        dialog = tk.Toplevel(self)
+        dialog.title(f"@{handle} — token breakdown")
+        dialog.configure(bg=BG)
+        dialog.geometry("980x640")
+        body = tk.Frame(dialog, bg=BG)
+        body.pack(fill="both", expand=True, padx=14, pady=12)
+
+        header = tk.Frame(body, bg=BG)
+        header.pack(fill="x", pady=(0, 8))
+        tk.Label(header, text=f"@{handle}", bg=BG, fg=TEXT,
+                 font=(FONT_BOLD, 13)).pack(side="left")
+        stats = [
+            ("Net worth", money_compact(payload.get("netWorthUsd"))),
+            ("Trades", num_compact(payload.get("totalTrades"))),
+            ("Open", str(len(payload.get("openPositions") or []))),
+            ("Closed read", num_compact(payload.get("closedCount"))),
+            ("Win rate", f"{payload.get('winRatePct'):.1f}%" if payload.get("winRatePct") is not None else "—"),
+            ("Realized", money_compact(payload.get("realizedPnlUsd"))),
+            ("Unrealized", money_compact(payload.get("unrealizedPnlUsd"))),
+        ]
+        for label, value in stats:
+            cell = tk.Frame(header, bg=PANEL)
+            cell.pack(side="left", padx=(0, 8), ipadx=8, ipady=3)
+            tk.Label(cell, text=label, bg=PANEL, fg=FAINT, font=(FONT, 8)).pack(anchor="w", padx=(6, 0))
+            pnl_source = payload.get("realizedPnlUsd") if label == "Realized" else (
+                payload.get("unrealizedPnlUsd") if label == "Unrealized" else None)
+            color = pnl_color(pnl_source) or (GOLD if label == "Net worth" else TEXT)
+            tk.Label(cell, text=value, bg=PANEL, fg=color, font=(FONT_BOLD, 10)).pack(anchor="w", padx=6)
+
+        tk.Label(body, text="PER-TOKEN BREAKDOWN — hover a token to see its buys→sells with price and profit",
+                 bg=BG, fg=FAINT, font=(FONT, 8)).pack(anchor="w", pady=(0, 4))
+        columns = [
+            Column("token", "Token", 110, "w", bold=True),
+            Column("positions", "Positions", 70, "e",
+                   text=lambda r: str(r.get("positions") or (r.get("closedCount") or 0) or "—"),
+                   tooltip=lambda r: "Entry→exit round trips the sources report for this token"),
+            Column("boughtUsd", "Bought $", 86, "e", text=lambda r: money_compact(r.get("boughtUsd"))),
+            Column("soldUsd", "Sold $", 86, "e", text=lambda r: money_compact(r.get("soldUsd"))),
+            Column("netSwapsUsd", "Net swaps $", 90, "e",
+                   text=lambda r: money_compact(r.get("netSwapsUsd")),
+                   color=lambda r: pnl_color(r.get("netSwapsUsd"))),
+            Column("realized", "Realized PnL", 100, "e",
+                   text=lambda r: money_compact(r.get("realizedPnlUsd")),
+                   color=lambda r: pnl_color(r.get("realizedPnlUsd")),
+                   sort=lambda r: r.get("realizedPnlUsd") or 0),
+            Column("unrealized", "Unrealized PnL", 100, "e",
+                   text=lambda r: money_compact(r.get("unrealizedPnlUsd")),
+                   color=lambda r: pnl_color(r.get("unrealizedPnlUsd")),
+                   sort=lambda r: r.get("unrealizedPnlUsd") or 0),
+            Column("total", "Total PnL", 100, "e",
+                   text=lambda r: money_compact(r.get("totalPnlUsd")) if r.get("totalPnlUsd") else "—",
+                   color=lambda r: pnl_color(r.get("totalPnlUsd")),
+                   tooltip=lambda r: "Site-shown total when the realized/unrealized split is unavailable"),
+            Column("openValue", "Open value", 92, "e", text=lambda r: money_compact(r.get("openValueUsd"))),
+            Column("state", "State", 90, "w",
+                   text=lambda r: " · ".join(part for part in ("open" if r.get("isOpen") else "", "closed" if r.get("isClosed") else "") if part) or "—"),
+        ]
+        breakdown = payload.get("tokenBreakdown") or []
+        detail_table = self._table(body, columns, "No token data stored for this profile yet.")
+        detail_table.set_rows(breakdown)
+        detail_table.hover_detail = DetailPopup(
+            detail_table.body,
+            lambda row: self._token_detail_lines(payload, row))
+
+    def _token_detail_lines(self, payload: dict, row: dict) -> list[tuple[str, str, str]]:
+        """Hover card: the buys→sells story of one token — what price it was
+        bought at, what it sold at, the profit booked, and what remains."""
+        token = (row.get("token") or "?").upper()
+        lines: list[tuple[str, str, str]] = []
+
+        # From the stored open positions: entry price and what's left.
+        for pos in payload.get("openPositions") or []:
+            if str(pos.get("token") or "").upper() != token:
+                continue
+            qty = pos.get("quantity")
+            entry = pos.get("entryPriceUsd")
+            remaining = f"{num_compact(qty)} {token}" if qty else token
+            if entry:
+                lines.append(("Bought @", f"${entry} · holding {remaining}", GREEN))
+            else:
+                lines.append(("Holding", remaining, TEXT))
+            if pos.get("realizedPnlUsd") is not None and pos.get("unrealizedPnlUsd") is not None:
+                lines.append(("Sold so far → profit", money_compact(pos.get("realizedPnlUsd")),
+                              pnl_color(pos.get("realizedPnlUsd")) or TEXT))
+                lines.append(("Still open → PnL", money_compact(pos.get("unrealizedPnlUsd")),
+                              pnl_color(pos.get("unrealizedPnlUsd")) or TEXT))
+            elif pos.get("totalPnlUsd") is not None:
+                lines.append(("Position PnL (total)", money_compact(pos.get("totalPnlUsd")),
+                              pnl_color(pos.get("totalPnlUsd")) or TEXT))
+
+        # From the closed positions: invested vs realized.
+        breakdown = {item.get("token"): item for item in (payload.get("tokenBreakdown") or [])}
+        item = breakdown.get(token)
+        if item and item.get("isClosed"):
+            lines.append(("Closed trades", f"{item.get('closedCount', 0)} · invested {money_compact(item.get('boughtUsd'))}", TEXT))
+            lines.append(("Realized PnL", money_compact(item.get("realizedPnlUsd")),
+                          pnl_color(item.get("realizedPnlUsd")) or TEXT))
+        for swap in (item.get("swaps") or [])[:10]:
+            side = str(swap.get("side") or "?")
+            color = GREEN if side == "buy" else RED
+            when = str(swap.get("capturedAt") or "")[:16].replace("T", " ")
+            lines.append((f"{side.capitalize()} ${swap.get('amountUsd')}", when, color))
+        return lines
+
+    def _render_tracked(self, summary: dict) -> None:
+        """Store one profile summary (a fetching placeholder or finished sync)
+        and redraw the Tracked table. Finished summaries persist to a local
+        JSON file so the tracked list survives app restarts."""
+        handle = str(summary.get("handle") or "").lstrip("@")
+        if not handle:
+            return
+        existing = self.tracked_profiles.get(handle) or {}
+        self.tracked_profiles[handle] = {**existing, **summary}
+        fetched = "fetching" not in summary  # a finished sync has no fetching key
+        if fetched:
+            self._save_tracked()
+        scraped = sum(
+            item.get("closedPositions", 0)
+            for name, item in self.tracked_profiles.items()
+            if name != handle or fetched
+        )
+        self.tracked_status.configure(
+            text=f"{len(self.tracked_profiles)} profile(s) tracked · {scraped} closed positions read · "
+                 f"click “View trades” for the per-token breakdown · ⟳ re-syncs")
+        rows = []
+        for name in sorted(self.tracked_profiles):
+            item = self.tracked_profiles[name]
+            top_wins = item.get("topWins") or []
+            top_losses = item.get("topLosses") or []
+            rows.append({
+                "handle": name,
+                "fetching": item.get("fetching", False) and name == handle and not fetched,
+                "totalTrades": item.get("totalTrades"),
+                "openCount": item.get("openPositions", 0),
+                "closedCount": item.get("closedPositions", 0),
+                "winRatePct": item.get("winRatePct"),
+                "realizedPnlUsd": float(item.get("realizedPnlUsd") or 0),
+                "unrealizedPnlUsd": float(item.get("unrealizedPnlUsd") or 0),
+                "topWinToken": top_wins[0].get("token") if top_wins else None,
+                "topWinPnl": float(top_wins[0].get("pnl") or 0) if top_wins else None,
+                "topLossToken": top_losses[0].get("token") if top_losses else None,
+                "topLossPnl": float(top_losses[0].get("pnl") or 0) if top_losses else None,
+            })
+        self.tracked_table.set_rows(rows)
+
+    TRACKED_FILE = ROOT / ".tracked-users.json"
+
+    def _save_tracked(self) -> None:
+        """Persist finished tracked summaries so the list survives restarts."""
+        try:
+            finished = {
+                name: item for name, item in self.tracked_profiles.items()
+                if not item.get("fetching")
+            }
+            self.TRACKED_FILE.write_text(
+                json.dumps(finished, indent=1), encoding="utf-8")
+        except OSError as exc:
+            self.log(f"Could not save the tracked list: {exc}\n", "fail")
+
+    def _load_tracked(self) -> None:
+        """Restore the tracked list from disk at startup and show it instantly."""
+        try:
+            if self.TRACKED_FILE.exists():
+                stored = json.loads(self.TRACKED_FILE.read_text(encoding="utf-8"))
+                if isinstance(stored, dict):
+                    self.tracked_profiles.update(stored)
+        except (OSError, ValueError) as exc:
+            self.log(f"Could not load the tracked list: {exc}\n", "fail")
+        if self.tracked_profiles:
+            self._render_tracked(next(iter(self.tracked_profiles.values())))
+
+    def _remove_tracked(self, handle: str) -> None:
+        """Remove one handle from the tracked list (table ✕ column)."""
+        handle = handle.lstrip("@")
+        self.tracked_profiles.pop(handle, None)
+        self._save_tracked()
+        rows = [
+            {**row, "fetching": False}
+            for row in self.tracked_table.rows
+            if row.get("handle") != handle
+        ]
+        self.tracked_table.set_rows(rows)
+        self.tracked_status.configure(
+            text=f"{len(self.tracked_profiles)} profile(s) tracked · click “View trades” for the per-token breakdown")
+
     # ---------- logs tab ----------
 
     def _build_logs(self, parent: tk.Frame) -> None:
@@ -2184,6 +2809,9 @@ class Launcher(tk.Tk):
         if self.next_alert_refresh is not None and not self.demo and now >= self.next_alert_refresh:
             self.next_alert_refresh = now + ALERT_REFRESH_SECONDS
             self.refresh_alerts()
+        if self.next_discovery_refresh is not None and not self.demo and now >= self.next_discovery_refresh:
+            self.next_discovery_refresh = now + DISCOVERY_REFRESH_SECONDS
+            self.refresh_discovery()
         # GMGN radar refreshes on a slower 60s clock of its own.
         if self.next_radar_refresh is not None and not self.demo and now >= self.next_radar_refresh:
             self.next_radar_refresh = now + RADAR_REFRESH_SECONDS
@@ -2269,8 +2897,16 @@ class Launcher(tk.Tk):
                 elif "_alerts_error" in data:
                     # Alerts stay as-is; the next tick retries on schedule.
                     pass
+                elif "_discovery" in data:
+                    self._render_discovery(data["_discovery"])
                 elif "_radar" in data:
                     self._render_radar(data["_radar"] | {"_radar_fetched_at": data.get("_radar_fetched_at")})
+                elif "_tracked" in data:
+                    self._render_tracked(data["_tracked"])
+                    if data.get("_open_detail"):
+                        self.after(200, lambda h=data["_tracked"].get("handle"): self._open_detail_for(h))
+                elif "_tracked_detail" in data:
+                    self._render_tracked_detail(data["_tracked_detail"])
                 elif "_watchlist" in data:
                     self._render_watchlist(data["_watchlist"])
                 else:
@@ -2457,6 +3093,156 @@ class Launcher(tk.Tk):
         self.api_process = None
         self.dashboard_status_text("Settings saved. Restarting API and worker...")
         self.after(800, self._start_dashboard_api)
+
+    # ---------- Track User dialog ----------
+
+    def open_track_user(self, prefill_handle: str = "") -> None:
+        """Dialog to track one fomo.family profile: handle + optional Google
+        login. Handles paste from any keyboard layout (Persian included)."""
+        dialog = tk.Toplevel(self)
+        dialog.title("Track User — fomo.family")
+        dialog.configure(bg=BG)
+        dialog.resizable(False, False)
+        body = tk.Frame(dialog, bg=BG)
+        body.pack(fill="both", expand=True, padx=18, pady=16)
+        tk.Label(body, text="TRACK USER", bg=BG, fg=TEXT,
+                 font=(FONT_BOLD, 12)).pack(anchor="w")
+        tk.Label(body,
+                 text="Reads a fomo.family profile with your logged-in session: open and\n"
+                      "closed positions with P&L. Google login is needed only the first time.",
+                 bg=BG, fg=MUTED, font=(FONT, 9), justify="left").pack(anchor="w", pady=(2, 12))
+
+        variables: dict[str, tk.StringVar] = {}
+
+        def add_row(key: str, label: str, secret: bool = False, hint: str | None = None) -> tk.Entry:
+            row = tk.Frame(body, bg=BG)
+            row.pack(fill="x", pady=4)
+            tk.Label(row, text=label, width=16, anchor="w", bg=BG, fg=TEXT,
+                     font=(FONT, 9)).pack(side="left")
+            variable = tk.StringVar(value=variables[key].get() if key in variables else "")
+            variables[key] = variable
+            entry = tk.Entry(row, textvariable=variable, width=44, show="•" if secret else "",
+                             bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                             font=(FONT_MONO, 9), takefocus=True, exportselection=False,
+                             highlightthickness=1, highlightbackground=BORDER,
+                             highlightcolor=ACCENT)
+            entry.pack(side="left")
+            # Paste works from every keyboard layout (Persian included): the
+            # right-click menu, Ctrl+V, and physical-V by keycode (the API
+            # settings dialog uses the same plumbing).
+            menu = tk.Menu(entry, tearoff=False, bg=PANEL, fg=TEXT,
+                           activebackground=ACCENT, activeforeground="#ffffff")
+            menu.add_command(label="Paste (چسباندن)", command=lambda target=entry: self._paste_entry(target))
+            menu.add_command(label="Copy", command=lambda target=entry: target.event_generate("<<Copy>>"))
+            menu.add_command(label="Select all", command=lambda target=entry: target.select_range(0, "end"))
+            entry.bind("<Button-3>", lambda event, popup=menu: popup.tk_popup(event.x_root, event.y_root))
+            entry.bind("<Control-KeyPress-v>", lambda event, target=entry: (self._paste_entry(target), "break")[1])
+            entry.bind("<Control-KeyPress-V>", lambda event, target=entry: (self._paste_entry(target), "break")[1])
+            entry.bind("<Control-KeyPress>", lambda event, target=entry: self._paste_physical_v(event, target))
+            entry.bind("<Shift-KeyPress-Insert>", lambda event, target=entry: (self._paste_entry(target), "break")[1])
+            if hint:
+                tk.Label(row, text=f"↳ {hint}", bg=BG, fg=FAINT,
+                         font=(FONT, 8)).pack(side="left", padx=(8, 0))
+            return entry
+
+        variables["handle"] = tk.StringVar(value=defaults.get("handle") if (defaults := getattr(self, "_last_tracked", {})) else prefill_handle)
+        handle_entry = add_row("handle", "Username", hint="e.g. pricedin")
+        # Prefill the handle from an argument or the last tracked profile.
+        if prefill_handle:
+            variables["handle"].set(prefill_handle)
+        handle_entry.focus_set()
+
+        add_row("email", "Google email", hint="only for the first login")
+        add_row("password", "Google password", secret=True)
+
+        def track() -> None:
+            handle = variables["handle"].get().strip().lstrip("@")
+            if not handle:
+                messagebox.showwarning("Track User", "Enter a username first.", parent=dialog)
+                return
+            self._last_tracked = {"handle": handle}
+            email = variables["email"].get().strip()
+            password = variables["password"].get()
+            dialog.destroy()
+            self._start_track_sync(handle, email or None, password or None)
+
+        dialog.bind("<Return>", lambda _e: track())
+        actions = tk.Frame(body, bg=BG)
+        actions.pack(fill="x", pady=(14, 0))
+        self._button(actions, "Cancel", dialog.destroy, PANEL2).pack(side="right")
+        self._button(actions, "Track", track, ACCENT).pack(side="right", padx=(0, 8))
+
+    def _start_track_sync(self, handle: str, email: str | None, password: str | None,
+                          open_detail_when_done: bool = True) -> None:
+        """POST /fomo-site/sync/{handle} on a worker thread. Immediately shows
+        the handle + a fetching state in the Tracked tab and the log; when the
+        data arrives the per-token detail window opens automatically."""
+        if handle in self.track_fetching:
+            self.log(f"@{handle} is already being fetched.\n", "muted")
+            self._show_tab("tracked")
+            return
+        self.track_fetching.add(handle)
+        self.tracked_profiles.setdefault(handle, {
+            "handle": handle,
+            "fetching": True,
+            "openPositions": 0, "closedPositions": 0, "wins": 0, "losses": 0,
+            "winRatePct": None, "realizedPnlUsd": "0", "unrealizedPnlUsd": "0",
+            "totalTrades": None, "topWins": [], "topLosses": [],
+        })
+        self._render_tracked(self.tracked_profiles[handle])
+        self._show_tab("tracked")
+        self.log(f"Tracking @{handle}: reading the fomo.family profile...\n", "accent")
+        if email and password:
+            self.log("Google login will be used if the saved session has expired.\n", "muted")
+        threading.Thread(target=self._fetch_track_sync,
+                         args=(handle, email, password, open_detail_when_done),
+                         daemon=True).start()
+
+    def _fetch_track_sync(self, handle: str, email: str | None, password: str | None,
+                          open_detail_when_done: bool = True) -> None:
+        payload = json.dumps({
+            **({"googleEmail": email} if email else {}),
+            **({"googlePassword": password} if password else {}),
+        }).encode()
+        request = Request(f"{API_URL}/fomo-site/sync/{quote(handle)}", data=payload,
+                          headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urlopen(request, timeout=600) as response:
+                summary = json.loads(response.read().decode("utf-8"))
+            self.dashboard_output.put({"_tracked": summary, "_open_detail": open_detail_when_done})
+            self.dashboard_output.put({
+                "_log": (
+                    f"@{handle} tracked: {summary.get('openPositions', 0)} open, "
+                    f"{summary.get('closedPositions', 0)} closed "
+                    f"(W{summary.get('wins', 0)}/L{summary.get('losses', 0)}), "
+                    f"realized {summary.get('realizedPnlUsd', '0')}, "
+                    f"unrealized {summary.get('unrealizedPnlUsd', '0')}\n"
+                ),
+                "_log_tag": "ok",
+            })
+        except Exception as exc:
+            detail = ""
+            if hasattr(exc, "read"):  # HTTPError carries the API message
+                try:
+                    detail = json.loads(exc.read().decode("utf-8")).get("detail", "")
+                except Exception:
+                    detail = ""
+            # Clear the fetching placeholder so the row never sticks on
+            # "waiting…" — the error lands in the log instead.
+            stale = self.tracked_profiles.get(handle)
+            if stale is not None and stale.get("fetching"):
+                self.tracked_profiles.pop(handle, None)
+                self.tracked_table.set_rows([
+                    {**row, "fetching": False}
+                    for row in self.tracked_table.rows
+                    if row.get("handle") != handle
+                ])
+            self.dashboard_output.put({
+                "_log": f"Tracking @{handle} failed: {detail or exc}\n",
+                "_log_tag": "fail",
+            })
+        finally:
+            self.track_fetching.discard(handle)
 
     def _paste_entry(self, entry: tk.Entry) -> None:
         try:

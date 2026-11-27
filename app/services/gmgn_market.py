@@ -31,9 +31,11 @@ def _token_row(chain: str, row: dict[str, Any]) -> dict[str, Any]:
         token.get("symbol") or row.get("symbol") or row.get("token_symbol")
         or token.get("name") or row.get("name")
     )
+    chain = str(row.get("chain") or chain)
     return {
         "chain": chain,
         "symbol": str(symbol) if symbol else None,
+        "name": str(row.get("name") or token.get("name")) if (row.get("name") or token.get("name")) else None,
         "address": str(address) if address else None,
         "market_cap_usd": _number(row.get("market_cap") or row.get("marketcap") or token.get("market_cap")),
         "liquidity_usd": _number(row.get("liquidity") or token.get("liquidity")),
@@ -58,6 +60,17 @@ def _token_row(chain: str, row: dict[str, Any]) -> dict[str, Any]:
         ),
         "launchpad": row.get("launchpad_platform") or row.get("launchpad") or token.get("launchpad"),
         "created_at": row.get("created_at") or token.get("created_at"),
+        # Risk / quality fields GMGN returns on trending rows (None if absent).
+        "rug_ratio": _number(row.get("rug_ratio")),
+        "is_honeypot": bool(row.get("is_honeypot")) if row.get("is_honeypot") is not None else None,
+        "is_wash_trading": bool(row.get("is_wash_trading")) if row.get("is_wash_trading") is not None else None,
+        "bundler_rate": _number(row.get("bundler_rate")),
+        "top10_holder_rate": _number(row.get("top_10_holder_rate")),
+        "sniper_count": row.get("sniper_count") if isinstance(row.get("sniper_count"), int) else None,
+        "hot_level": row.get("hot_level") if isinstance(row.get("hot_level"), int) else None,
+        "buys": row.get("buys") if isinstance(row.get("buys"), int) else None,
+        "sells": row.get("sells") if isinstance(row.get("sells"), int) else None,
+        "open_timestamp": row.get("open_timestamp") if isinstance(row.get("open_timestamp"), int) else None,
     }
 
 

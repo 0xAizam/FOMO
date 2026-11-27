@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Alert
 from app.monitoring.deduplication import Deduplicator
-from app.telegram.formatter import format_alert
+from app.telegram.formatter import format_alert, format_token_alert
 
 
 class AlertService:
@@ -30,11 +30,17 @@ class AlertService:
         session.add(alert)
         await session.flush()
         if self.notifier:
-            username = payload.get("username") or payload.get("trader", {}).get("username", "unknown")
-            message = format_alert(
-                alert_type, username, payload.get("whale_score"), payload.get("confidence", payload.get("score_confidence")),
-                payload.get("classification"), payload.get("rank"),
-            )
+            if payload.get("text") and alert_type.startswith("GMGN_"):
+                if await self.notifier.send(format_token_alert(alert_type, payload), html=True):
+                    alert.sent_at = datetime.now(UTC)
+                return alert
+            else:
+                username = payload.get("username") or payload.get("trader", {}).get("username", "unknown")
+                message = format_alert(
+                    alert_type, username, payload.get("whale_score"),
+                    payload.get("confidence", payload.get("score_confidence")),
+                    payload.get("classification"), payload.get("rank"),
+                )
             if await self.notifier.send(message):
                 alert.sent_at = datetime.now(UTC)
         return alert

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar</title>
+<style>
+:root{--bg:#0b0e14;--panel:#121722;--panel2:#171d2b;--line:#222a3b;--text:#e6eaf2;--mute:#8b95a9;--faint:#566074;
+--green:#3ecf8e;--red:#ff5c5c;--amber:#f2b544;--gold:#f5c451;--purple:#a78bfa;--blue:#5b9dff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+header{position:sticky;top:0;z-index:5;background:rgba(11,14,20,.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 18px}
+h1{font-size:16px;margin:0 8px 0 0;letter-spacing:.3px}h1 span{color:var(--gold)}
+.pill{padding:3px 10px;border-radius:999px;font-size:12px;background:var(--panel2);color:var(--mute);border:1px solid var(--line)}
+.pill.ok{color:var(--green)}.pill.warn{color:var(--amber)}.pill.bad{color:var(--red)}
+.spacer{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:var(--panel);color:var(--mute);border:0;padding:6px 12px;cursor:pointer;font-size:13px}
+.seg button.on{background:var(--panel2);color:var(--text);font-weight:600}
+input[type=search]{background:var(--panel);border:1px solid var(--line);color:var(--text);padding:6px 10px;border-radius:8px;min-width:190px}
+label.chk{color:var(--mute);font-size:13px;display:flex;gap:6px;align-items:center;cursor:pointer}
+nav{display:flex;gap:2px;padding:0 14px}
+nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mute);padding:10px 14px;cursor:pointer;font-size:14px}
+nav button.on{color:var(--text);border-color:var(--gold);font-weight:600}
+main{padding:16px 18px 60px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.card .k{color:var(--mute);font-size:12px}.card .v{font-size:20px;font-weight:700;margin-top:2px}
+.sub{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.wrap{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;min-width:900px}
+th{position:sticky;top:0;background:var(--panel2);color:var(--mute);font-weight:600;font-size:12px;text-align:right;padding:9px 10px;cursor:pointer;white-space:nowrap;user-select:none;border-bottom:1px solid var(--line)}
+th.l,td.l{text-align:left}th:hover{color:var(--text)}th.sorted::after{content:" ▼"}th.sorted.asc::after{content:" ▲"}
+td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+tr.row{cursor:pointer}tr.row:hover td{background:var(--panel2)}
+.sym{font-weight:700}.chain{font-size:11px;color:var(--mute);margin-left:6px;padding:1px 6px;border:1px solid var(--line);border-radius:6px}
+.up{color:var(--green)}.down{color:var(--red)}.m{color:var(--mute)}
+.heat{display:inline-block;min-width:44px;text-align:center;padding:2px 8px;border-radius:999px;font-weight:700}
+.h3{background:#3a3116;color:var(--gold)}.h2{background:#12331f;color:var(--green)}.h1{background:#38301a;color:var(--amber)}.h0{background:var(--panel2);color:var(--mute)}
+.lv-very_strong{background:#2a2440;color:var(--purple)}.lv-strong{background:#12331f;color:var(--green)}.lv-medium{background:#38301a;color:var(--amber)}.lv-weak{background:var(--panel2);color:var(--mute)}
+.chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:6px;margin:0 3px 0 0;background:#3a1a1c;color:var(--red)}
+.chip.good{background:#12331f;color:var(--green)}
+.buy{color:var(--green);font-weight:700}.sell{color:var(--red);font-weight:700}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:4px 9px;border-radius:7px;cursor:pointer;font-size:12px}
+.btn:hover{border-color:var(--faint)}
+.star{background:none;border:0;cursor:pointer;font-size:16px;color:var(--faint)}.star.on{color:var(--gold)}
+.empty{padding:40px;text-align:center;color:var(--mute)}
+#drawer{position:fixed;top:0;right:0;height:100%;width:min(460px,100%);background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:.2s;z-index:10;overflow:auto;padding:18px}
+#drawer.open{transform:none;box-shadow:-20px 0 40px rgba(0,0,0,.4)}
+#drawer h2{margin:0 0 4px}.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;margin:12px 0}
+.kv div:nth-child(odd){color:var(--mute)}
+.reason{padding:4px 0;color:var(--green)}.flag{padding:4px 0;color:var(--red)}
+code{background:var(--panel2);padding:2px 6px;border-radius:5px;font-size:12px;word-break:break-all}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 16px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none;z-index:20}
+#toast.show{opacity:1}
+footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Token <span>Radar</span></h1>
+    <span class="pill" id="pHot">hot: …</span>
+    <span class="pill" id="pSmart">smart money: …</span>
+    <span class="pill" id="pTg">telegram: …</span>
+    <span class="spacer"></span>
+    <input type="search" id="q" placeholder="Search symbol / address">
+    <div class="seg" id="chains"></div>
+    <label class="chk"><input type="checkbox" id="safe"> hide risky</label>
+    <button class="btn" id="refresh">↻ <span id="cd">15</span>s</button>
+  </div>
+  <nav id="tabs"></nav>
+</header>
+<main id="main"></main>
+<footer>Screening aid only, not financial advice. Check contract, liquidity and holders before acting.</footer>
+<div id="drawer"></div>
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null};
+const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
+const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
+const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
+
+function money(v){if(v==null||isNaN(v))return"—";const a=Math.abs(v),s=v<0?"-":"";if(a===0)return"$0";
+ for(const[l,x]of[[1e9,"B"],[1e6,"M"],[1e3,"K"]])if(a>=l)return s+"$"+(a/l).toFixed(a/l>=100?0:1)+x;return s+"$"+a.toFixed(a<1?4:0)}
+function pct(v){if(v==null||isNaN(v))return'<span class="m">—</span>';return `<span class="${v>=0?"up":"down"}">${v>=0?"▲":"▼"} ${Math.abs(v).toFixed(1)}%</span>`}
+function ago(t){if(!t)return"—";const s=(Date.now()-new Date(t).getTime())/1000;if(s<60)return Math.max(0,s|0)+"s ago";if(s<3600)return(s/60|0)+"m ago";if(s<86400)return(s/3600|0)+"h ago";return(s/86400|0)+"d ago"}
+function short(a){return a&&a.length>14?a.slice(0,6)+"…"+a.slice(-4):a||"—"}
+const gmgn=(c,a)=>`https://gmgn.ai/${c}/token/${a}`;
+const dex=(c,a)=>`https://dexscreener.com/${DEX[c]||c}/${a}`;
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),1600)}
+function copy(t){navigator.clipboard.writeText(t).then(()=>toast("Copied "+short(t)))}
+const heatCls=h=>h>=75?"h3":h>=55?"h2":h>=35?"h1":"h0";
+
+async function get(p){const r=await fetch(p);if(!r.ok)throw new Error(p+" "+r.status);return r.json()}
+function filt(rows,f={}){
+ const q=state.q.toLowerCase();
+ return rows.filter(r=>{
+  if(state.chain!=="all"&&r.chain!==state.chain)return false;
+  if(state.safe&&(r.flags||[]).length)return false;
+  if(q){const hay=[r.symbol,r.token_symbol,r.address,r.token_address,r.wallet,r.name].join(" ").toLowerCase();if(!hay.includes(q))return false}
+  return true})}
+function sorted(rows,key,def){
+ const s=state.sort[key]||def;if(!s)return rows;
+ const val=r=>{const v=s.k.split(".").reduce((o,p)=>o?.[p],r);return typeof v==="string"?v.toLowerCase():v??-Infinity};
+ return [...rows].sort((a,b)=>(val(a)>val(b)?1:val(a)<val(b)?-1:0)*(s.asc?1:-1))}
+function th(key,cols,def){const s=state.sort[key]||def;
+ return cols.map(([k,l,left])=>`<th class="${left?"l":""} ${s&&s.k===k?"sorted"+(s.asc?" asc":""):""}" data-sort="${key}|${k}">${l}</th>`).join("")}
+
+function renderHot(){
+ const rows=sorted(filt(state.data.hot),"hot",{k:"heat",asc:false});
+ const cols=[["heat","Heat"],["symbol","Token",1],["change_5m","Δ 5m"],["change_1h","Δ 1h"],["market_cap_usd","Mkt cap"],["liquidity_usd","Liquidity"],["volume_usd","Volume"],["smart_money.buyers","Smart wallets"],["signal_groups.length","Signals"],["flags.length","Risk",1],["x","",1]];
+ const best=rows[0];
+ const cards=`<div class="cards">
+  <div class="card"><div class="k">Tokens ranked</div><div class="v">${rows.length}</div></div>
+  <div class="card"><div class="k">Top token</div><div class="v">${best?esc(best.symbol||short(best.address)):"—"}</div></div>
+  <div class="card"><div class="k">Clean &amp; hot (≥55)</div><div class="v up">${rows.filter(r=>r.heat>=55&&!(r.flags||[]).length).length}</div></div>
+  <div class="card"><div class="k">With smart money</div><div class="v">${rows.filter(r=>r.smart_money).length}</div></div></div>`;
+ if(!rows.length)return cards+`<div class="empty">No tokens match. Is the worker running? (${esc(state.data.status.hot_tokens?.age_seconds==null?"no ranking yet":"updated "+state.data.status.hot_tokens.age_seconds+"s ago")})</div>`;
+ const body=rows.map((r,i)=>`<tr class="row" data-i="${i}" data-src="hot">
+  <td><span class="heat ${heatCls(r.heat)}">${r.heat.toFixed(0)}</span></td>
+  <td class="l"><button class="star ${isWatched(r)?"on":""}" data-watch="${i}" data-src="hot">${isWatched(r)?"★":"☆"}</button><span class="sym">${esc(r.symbol||short(r.address))}</span><span class="chain">${EMOJI[r.chain]||""} ${esc(r.chain)}</span></td>
+  <td>${pct(r.change_5m)}</td><td>${pct(r.change_1h)}</td><td>${money(r.market_cap_usd)}</td><td>${money(r.liquidity_usd)}</td><td>${money(r.volume_usd)}</td>
+  <td>${r.smart_money?`<span class="up">${r.smart_money.buyers}</span> <span class="m">(${esc(r.smart_money.level)})</span>`:'<span class="m">—</span>'}</td>
+  <td>${(r.signal_groups||[]).length}</td>
+  <td class="l">${(r.flags||[]).length?r.flags.slice(0,2).map(f=>`<span class="chip">${esc(f)}</span>`).join(""):'<span class="chip good">clean</span>'}</td>
+  <td class="l"><a href="${gmgn(r.chain,r.address)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">GMGN↗</a></td></tr>`).join("");
+ state._hotRows=rows;
+ return cards+`<div class="wrap"><table><thead><tr>${th("hot",cols,{k:"heat"})}</tr></thead><tbody>${body}</tbody></table></div>`}
+
+function renderSmart(){
+ const sub=`<div class="sub"><div class="seg" id="subs">${[["tokens","Tokens bought"],["feed","Live trades"],["wallets","Active wallets"]].map(([k,l])=>`<button data-sub="${k}" class="${state.sub===k?"on":""}">${l}</button>`).join("")}</div>
+  ${state.sub!=="feed"?`<div class="seg" id="wins">${[[15,"15m"],[60,"1h"],[240,"4h"],[1440,"24h"]].map(([k,l])=>`<button data-win="${k}" class="${state.window===k?"on":""}">${l}</button>`).join("")}</div>`:""}</div>`;
+ if(state.sub==="tokens"){
+  const rows=sorted(filt(state.data.tokens),"tokens",{k:"score"});
+  const cols=[["level","Signal",1],["score","Score"],["symbol","Token",1],["smart_buyers","Smart"],["kol_buyers","KOL"],["buy_usd","Bought"],["sell_usd","Sold"],["net_usd","Net"],["minutes_since_last_buy","Last buy"],["flags.length","Notes",1],["x","",1]];
+  if(!rows.length)return sub+`<div class="empty">No smart-money buys in this window yet.</div>`;
+  state._smRows=rows;
+  return sub+`<div class="wrap"><table><thead><tr>${th("tokens",cols,{k:"score"})}</tr></thead><tbody>${rows.map((r,i)=>`<tr class="row" data-i="${i}" data-src="sm">
+   <td class="l"><span class="heat lv-${r.level}">${esc(r.level.replace("_"," ").toUpperCase())}</span></td><td>${r.score.toFixed(0)}</td>
+   <td class="l"><span class="sym">${esc(r.symbol||short(r.address))}</span><span class="chain">${EMOJI[r.chain]||""} ${esc(r.chain)}</span></td>
+   <td class="up">${r.smart_buyers}</td><td style="color:var(--purple)">${r.kol_buyers}</td><td class="up">${money(r.buy_usd)}</td><td class="${r.sell_usd?"down":"m"}">${money(r.sell_usd)}</td>
+   <td class="${r.net_usd>=0?"up":"down"}">${money(r.net_usd)}</td><td>${r.minutes_since_last_buy.toFixed(0)}m ago</td>
+   <td class="l">${(r.flags||[]).map(f=>`<span class="chip">${esc(f)}</span>`).join("")||'<span class="m">—</span>'}</td>
+   <td class="l"><a href="${gmgn(r.chain,r.address)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">GMGN↗</a></td></tr>`).join("")}</tbody></table></div>`}
+ if(state.sub==="feed"){
+  const rows=filt(state.data.feed).slice(0,200);
+  if(!rows.length)return sub+`<div class="empty">No trades yet.</div>`;
+  return sub+`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Side</th><th class="l">Token</th><th>Amount</th><th class="l">Type</th><th class="l">Wallet</th><th class="l">Tags</th></tr></thead><tbody>${rows.map(t=>`<tr>
+   <td class="l m">${ago(t.traded_at)}</td><td class="l ${t.side}">${t.side.toUpperCase()}</td>
+   <td class="l"><a href="${gmgn(t.chain,t.token_address)}" target="_blank" rel="noopener"><b>${esc(t.token_symbol||short(t.token_address))}</b></a><span class="chain">${esc(t.chain)}</span></td>
+   <td>${money(t.amount_usd)}</td><td class="l" style="color:${t.source==="kol"?"var(--purple)":"var(--green)"}">${esc(t.source)}</td>
+   <td class="l"><a href="https://gmgn.ai/${t.chain==="sol"?"sol":t.chain}/address/${esc(t.wallet)}" target="_blank" rel="noopener">${esc(t.wallet_name||short(t.wallet))}</a></td>
+   <td class="l m">${esc((t.wallet_tags||[]).join(", "))}</td></tr>`).join("")}</tbody></table></div>`}
+ const rows=sorted(filt(state.data.wallets),"wallets",{k:"buy_usd"});
+ if(!rows.length)return sub+`<div class="empty">No wallet activity yet.</div>`;
+ const cols=[["name","Wallet",1],["chain","Chain",1],["buys","Buys"],["sells","Sells"],["tokens","Tokens"],["buy_usd","Bought"],["last_trade_at","Last trade"],["tags.length","Tags",1]];
+ return sub+`<div class="wrap"><table><thead><tr>${th("wallets",cols,{k:"buy_usd"})}</tr></thead><tbody>${rows.map(w=>`<tr>
+  <td class="l"><a href="https://gmgn.ai/${w.chain}/address/${esc(w.wallet)}" target="_blank" rel="noopener"><code>${esc(w.name||short(w.wallet))}</code></a></td>
+  <td class="l">${esc(w.chain)}</td><td class="up">${w.buys}</td><td class="${w.sells?"down":"m"}">${w.sells}</td><td>${w.tokens}</td><td>${money(w.buy_usd)}</td><td class="m">${ago(w.last_trade_at)}</td><td class="l m">${esc((w.tags||[]).join(", "))}</td></tr>`).join("")}</tbody></table></div>`}
+
+function renderAlerts(){
+ const rows=state.data.alerts.filter(a=>{const p=a.payload||{};return(state.chain==="all"||!p.chain||p.chain===state.chain)&&(!state.q||JSON.stringify(a).toLowerCase().includes(state.q.toLowerCase()))});
+ if(!rows.length)return`<div class="empty">No alerts yet.</div>`;
+ return`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Type</th><th class="l">Alert</th><th class="l">Telegram</th><th class="l">Links</th></tr></thead><tbody>${rows.map(a=>{const p=a.payload||{};return`<tr>
+  <td class="l m">${ago(a.created_at)}</td><td class="l"><span class="chip ${/SMART|HOT/.test(a.alert_type)?"good":""}">${esc(a.alert_type.replace("GMGN_",""))}</span></td>
+  <td class="l" style="white-space:normal;max-width:620px">${esc(p.text||p.message||JSON.stringify(p).slice(0,160))}</td>
+  <td class="l ${a.sent_at?"up":"m"}">${a.sent_at?"sent":"—"}</td>
+  <td class="l">${p.address?`<a href="${gmgn(p.chain||"sol",p.address)}" target="_blank" rel="noopener">GMGN↗</a> · <a href="${dex(p.chain||"sol",p.address)}" target="_blank" rel="noopener">Dex↗</a>`:""}</td></tr>`}).join("")}</tbody></table></div>`}
+
+function renderWatch(){
+ const rows=state.data.watch;
+ if(!rows.length)return`<div class="empty">Pin tokens with ☆ in Hot Tokens; they are re-checked every 5 minutes.</div>`;
+ return`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Δ 5m</th><th>Δ 1h</th><th>Mkt cap</th><th>Liquidity</th><th>Smart</th><th>Checked</th><th class="l"></th></tr></thead><tbody>${rows.map(w=>`<tr>
+  <td class="l"><span class="sym">${esc(w.symbol||short(w.address))}</span><span class="chain">${esc(w.chain)}</span></td><td>${w.price_usd==null?"—":"$"+Number(w.price_usd).toPrecision(4)}</td>
+  <td>${pct(w.change_5m)}</td><td>${pct(w.change_1h)}</td><td>${money(w.market_cap_usd)}</td><td>${money(w.liquidity_usd)}</td><td>${w.smart_degen_count??"—"}</td><td class="m">${ago(w.refreshed_at)}</td>
+  <td class="l"><a href="${gmgn(w.chain,w.address)}" target="_blank" rel="noopener">GMGN↗</a> <button class="btn" data-unwatch="${esc(w.chain)}|${esc(w.address)}">remove</button></td></tr>`).join("")}</tbody></table></div>`}
+
+const isWatched=r=>state.data.watch.some(w=>w.chain===r.chain&&w.address===r.address);
+
+function render(){
+ $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
+ $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
+ const fn={hot:renderHot,smart:renderSmart,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ $("#main").innerHTML=fn();
+ const st=state.data.status,tg=state.data.tg;
+ const age=a=>a==null?"waiting":a+"s ago";
+ const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");
+ const sp=$("#pSmart");sp.textContent="smart money: "+age(st.smart_money?.age_seconds);sp.className="pill "+(st.smart_money?.age_seconds==null?"warn":st.smart_money.age_seconds<300?"ok":"warn");
+ const tp=$("#pTg");tp.textContent=!tg.configured?"telegram: off":`telegram: ${tg.chats} chat(s)`;tp.className="pill "+(!tg.configured?"":tg.chats?"ok":"warn");
+}
+
+async function load(){
+ const w=state.window,c=state.chain!=="all"?"&chain="+state.chain:"";
+ const jobs={hot:"/discovery/hot?limit=100",status:"/discovery/status",tg:"/telegram/status",alerts:"/alerts?limit=100",watch:"/watchlist",
+  tokens:`/smart-money/tokens?window_minutes=${w}`,feed:"/smart-money/feed?limit=200",wallets:`/smart-money/wallets?window_minutes=${Math.max(w,60)}`};
+ await Promise.all(Object.entries(jobs).map(async([k,p])=>{try{const d=await get(p);state.data[k]=d.rows||d}catch(e){}}));
+ render()}
+
+document.addEventListener("click",async e=>{
+ const t=e.target;
+ const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;return render()}
+ const ch=t.closest("[data-chain]");if(ch){state.chain=ch.dataset.chain;return render()}
+ const sub=t.closest("[data-sub]");if(sub){state.sub=sub.dataset.sub;return render()}
+ const win=t.closest("[data-win]");if(win){state.window=+win.dataset.win;return load()}
+ const so=t.closest("[data-sort]");if(so){const[key,k]=so.dataset.sort.split("|");const cur=state.sort[key];state.sort[key]={k,asc:cur&&cur.k===k?!cur.asc:false};return render()}
+ const wt=t.closest("[data-watch]");if(wt){e.stopPropagation();const r=state._hotRows[+wt.dataset.watch];
+  const url=isWatched(r)?`/watchlist/${r.chain}/${r.address}`:`/watchlist?chain=${r.chain}&address=${encodeURIComponent(r.address)}&symbol=${encodeURIComponent(r.symbol||"")}`;
+  await fetch(url,{method:isWatched(r)?"DELETE":"POST"});toast(isWatched(r)?"Removed":"Pinned");state.data.watch=await get("/watchlist");return render()}
+ const uw=t.closest("[data-unwatch]");if(uw){const[c,a]=uw.dataset.unwatch.split("|");await fetch(`/watchlist/${c}/${a}`,{method:"DELETE"});state.data.watch=await get("/watchlist");return render()}
+ const cp=t.closest("[data-copy]");if(cp)return copy(cp.dataset.copy);
+ if(t.closest("#drawerClose")){$("#drawer").classList.remove("open");return}
+ const row=t.closest("tr.row");if(row)openDrawer(row.dataset.src,+row.dataset.i);
+});
+function openDrawer(src,i){
+ const r=(src==="hot"?state._hotRows:state._smRows)[i];if(!r)return;
+ const sm=r.smart_money||(src==="sm"?r:null);
+ $("#drawer").innerHTML=`<button class="btn" id="drawerClose" style="float:right">✕</button>
+ <h2>${esc(r.symbol||short(r.address))} <span class="chain">${esc(r.chain)}</span></h2>
+ ${src==="hot"?`<span class="heat ${heatCls(r.heat)}">heat ${r.heat.toFixed(1)}</span>`:`<span class="heat lv-${r.level}">${esc(r.level.replace("_"," "))}</span>`}
+ <p><code>${esc(r.address)}</code> <button class="btn" data-copy="${esc(r.address)}">copy</button></p>
+ <p><a href="${gmgn(r.chain,r.address)}" target="_blank" rel="noopener">GMGN↗</a> · <a href="${dex(r.chain,r.address)}" target="_blank" rel="noopener">DexScreener↗</a></p>
+ ${src==="hot"?`<div class="kv"><div>Price</div><div>${r.price_usd==null?"—":"$"+Number(r.price_usd).toPrecision(4)}</div><div>Δ 5m / 1h</div><div>${pct(r.change_5m)} / ${pct(r.change_1h)}</div>
+ <div>Mkt cap</div><div>${money(r.market_cap_usd)}</div><div>Liquidity</div><div>${money(r.liquidity_usd)}</div><div>Volume</div><div>${money(r.volume_usd)}</div>
+ <div>Holders</div><div>${r.holders??"—"}</div><div>Smart wallets</div><div>${r.smart_degen_count??"—"}</div><div>Launchpad</div><div>${esc(r.launchpad||"—")}</div>
+ <div>Rug ratio</div><div>${r.rug_ratio==null?"—":(r.rug_ratio*100).toFixed(0)+"%"}</div><div>Bundlers</div><div>${r.bundler_rate==null?"—":(r.bundler_rate*100).toFixed(0)+"%"}</div>
+ <div>Top-10 hold</div><div>${r.top10_holder_rate==null?"—":(r.top10_holder_rate*100).toFixed(0)+"%"}</div><div>Sources</div><div>${esc((r.sources||[]).join(", "))}</div></div>
+ <h3>Why it is hot</h3>${(r.reasons||[]).map(x=>`<div class="reason">✓ ${esc(x)}</div>`).join("")||'<div class="m">—</div>'}`:""}
+ ${sm?`<h3>Smart money</h3><div class="kv"><div>Smart wallets</div><div>${sm.smart_buyers??"—"}</div><div>KOLs</div><div>${sm.kol_buyers??"—"}</div><div>Bought</div><div>${money(sm.buy_usd)}</div><div>Sold</div><div>${money(sm.sell_usd)}</div><div>Net</div><div>${money(sm.net_usd)}</div><div>Exits</div><div>${sm.exits??"—"}</div><div>First buy</div><div>${ago(sm.first_buy_at)}</div><div>Last buy</div><div>${ago(sm.last_buy_at)}</div></div>`:""}
+ <h3>Risk</h3>${(r.flags||[]).map(x=>`<div class="flag">⚠ ${esc(x)}</div>`).join("")||'<div class="up">No risk flags raised</div>'}`;
+ $("#drawer").classList.add("open")}
+$("#q").addEventListener("input",e=>{state.q=e.target.value;render()});
+$("#safe").addEventListener("change",e=>{state.safe=e.target.checked;render()});
+$("#refresh").addEventListener("click",()=>{cd=15;load()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")$("#drawer").classList.remove("open")});
+let cd=15;setInterval(()=>{cd--;if(cd<=0){cd=15;load()}$("#cd").textContent=cd},1000);
+load();
+</script>
+</body>
+</html>

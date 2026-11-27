@@ -164,4 +164,40 @@ class WatchlistItem(Base):
     __table_args__ = (UniqueConstraint("chain", "address", name="uq_watchlist_chain_address"),)
 
 
+class SmartMoneyTrade(Base):
+    """One buy/sell by a GMGN-tagged smart-money or KOL wallet."""
+
+    __tablename__ = "smart_money_trades"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trade_key: Mapped[str] = mapped_column(String(400), unique=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    source: Mapped[str] = mapped_column(String(20))  # smartmoney | kol
+    wallet: Mapped[str] = mapped_column(String(120))
+    wallet_name: Mapped[str | None] = mapped_column(String(255))
+    wallet_tags: Mapped[list | None] = mapped_column(JSON)
+    side: Mapped[str] = mapped_column(String(10))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    launchpad: Mapped[str | None] = mapped_column(String(60))
+    amount_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(30, 12))
+    buy_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    is_open_or_close: Mapped[int | None]
+    tx_hash: Mapped[str | None] = mapped_column(String(200))
+    traded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        Index("ix_smt_chain_traded", "chain", "traded_at"),
+        Index("ix_smt_token", "chain", "token_address", "traded_at"),
+    )
+
+
+class FeedSnapshot(Base):
+    """Latest computed feed (e.g. hot tokens) shared between worker and API."""
+
+    __tablename__ = "feed_snapshots"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    payload: Mapped[dict | list | None] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 AlertEvent = Alert

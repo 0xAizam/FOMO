@@ -10,3 +10,30 @@ __pycache__/
 docs/discovery.json
 docs/fomo_crawl.json
 fomo.db-journal
+.fomo-site-session/
+.tracked-users.json
+
+.runtime/
+logs/
+
+# --- secrets & personal data: never commit these ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.fomo-site-session/
+.tracked-users.json
+profile_final.json
+*.db-shm
+*.db-wal
+*.sqlite*
+*.log
+logs/
+.runtime/
+reports/
+
+# local tooling / agent scratch
+.zcode/
+.claude/settings.local.json
+.claude/projects/

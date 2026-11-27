@@ -1,7 +1,7 @@
 @echo off
 rem FOMO Whale Intelligence launcher.
 rem Double-click to install what is missing and open the window.
-rem Or pass a command: run.bat gui ^| menu ^| research ^| collect ^| api ^| worker ^| check ^| test ^| seed ^| reinstall
+rem Or pass a command: run.bat app ^| shortcut ^| gui ^| menu ^| research ^| collect ^| api ^| worker ^| check ^| test ^| seed ^| reinstall
 setlocal EnableExtensions
 cd /d "%~dp0"
 chcp 65001 >nul
@@ -15,7 +15,7 @@ set "STAMP=%VENV_DIR%\.setup-complete"
 
 set "INTERACTIVE=0"
 set "ACTION=%~1"
-if not defined ACTION set "ACTION=gui"
+if not defined ACTION set "ACTION=app"
 if /I "%ACTION%"=="menu" (
     set "INTERACTIVE=1"
     set "ACTION="
@@ -86,10 +86,16 @@ if errorlevel 1 (
 rem The stamp only proves pip ran. The browser lives in a per-user cache outside the
 rem project, so a copied folder or a new Windows account can lose it. This costs about
 rem half a second when Chromium is already there, and repairs it when it is not.
-"%VENV_PY%" -m playwright install chromium
-if errorlevel 1 (
-    echo [X] Chromium could not be installed. Crawl mode needs it.
-    exit /b 1
+rem Chromium is only needed by the legacy FOMO crawl / fomo-site features, so it is
+rem skipped unless one of them is switched on in .env.
+set "NEED_BROWSER=0"
+findstr /I /C:"FOMO_PIPELINE_ENABLED=true" /C:"FOMO_SITE_ENABLED=true" ".env" >nul 2>&1 && set "NEED_BROWSER=1"
+if "%NEED_BROWSER%"=="1" (
+    "%VENV_PY%" -m playwright install chromium
+    if errorlevel 1 (
+        echo [X] Chromium could not be installed. Crawl mode needs it.
+        exit /b 1
+    )
 )
 rem gmgn-cli is optional (GMGN_ENABLED gates it) and installs itself on first use,
 rem so we only pre-install here when the user has already opted in.
@@ -158,18 +164,20 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [4/5] Installing Chromium for crawl mode (large download on first run)...
-"%VENV_PY%" -m playwright install chromium
+echo [4/5] Checking Node.js for the GMGN data source...
+where npm >nul 2>&1
 if errorlevel 1 (
-    echo [X] Chromium could not be installed. Crawl mode needs it.
-    echo     Retry, or set BROWSER_EXECUTABLE_PATH in .env to an existing Chrome.
-    exit /b 1
+    echo [!] Node.js was not found. GMGN trending and smart-money data need it.
+    echo     Install the LTS version from https://nodejs.org and run this again.
+) else (
+    where gmgn-cli >nul 2>&1 || call npm install -g gmgn-cli --silent
 )
 
 echo [5/5] Checking configuration...
 if not exist ".env" (
     copy /y ".env.example" ".env" >nul
-    echo       Created .env from .env.example. Crawl mode needs no API key.
+    echo       Created .env from .env.example. Open the app and use Settings, or edit .env,
+    echo       to paste your GMGN_API_KEY and Telegram token.
 ) else (
     echo       .env already exists, leaving it untouched.
 )
@@ -184,6 +192,8 @@ exit /b 0
 :dispatch
 if /I "%ACTION%"=="setup"     exit /b 0
 if /I "%ACTION%"=="reinstall" exit /b 0
+if /I "%ACTION%"=="app"       goto do_app
+if /I "%ACTION%"=="shortcut"  goto do_shortcut
 if /I "%ACTION%"=="gui"       goto do_gui
 if /I "%ACTION%"=="research"  goto do_research
 if /I "%ACTION%"=="collect"   goto do_collect
@@ -193,8 +203,21 @@ if /I "%ACTION%"=="check"     goto do_check
 if /I "%ACTION%"=="test"      goto do_test
 if /I "%ACTION%"=="seed"      goto do_seed
 echo Unknown command: %ACTION%
-echo Use: run.bat [gui ^| menu ^| research ^| collect ^| api ^| worker ^| check ^| test ^| seed ^| reinstall]
+echo Use: run.bat [app ^| shortcut ^| gui ^| menu ^| research ^| collect ^| api ^| worker ^| check ^| test ^| seed ^| reinstall]
 exit /b 1
+
+:do_app
+echo Starting Token Radar...
+if exist "%VENV_PYW%" (
+    start "" "%VENV_PYW%" "scripts\app.py"
+) else (
+    start "" "%VENV_PY%" "scripts\app.py"
+)
+exit /b 0
+
+:do_shortcut
+"%VENV_PY%" "scripts\create_shortcut.py"
+exit /b %errorlevel%
 
 :do_gui
 "%VENV_PY%" "scripts\launcher.py" --selftest >nul 2>&1

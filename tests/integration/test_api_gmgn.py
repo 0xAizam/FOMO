@@ -75,7 +75,7 @@ def test_gmgn_status_reports_setup():
     assert response.status_code == 200
     payload = response.json()
     assert "enabled" in payload and "cli_found" in payload and "api_key_set" in payload
-    assert payload["supported_chains"] == ["sol", "bsc", "base", "eth"]
+    assert payload["supported_chains"] == ["sol", "bsc", "base", "eth", "robinhood", "arc", "stable"]
 
 
 def test_trending_normalizes_and_caches(gmgn_env):
@@ -111,13 +111,14 @@ def test_trenches_merges_bucket_shapes(gmgn_env):
 
 def test_token_row_flattens_gmgn_fields():
     row = _token_row("sol", TRENDING_ROW)
-    assert row == {
+    assert row.items() >= {
         "chain": "sol", "symbol": "WIF", "address": "mint-wif",
         "market_cap_usd": 2_410_000_000, "liquidity_usd": 41_200_000,
         "volume_usd": 118_400_000, "swaps": None, "holders": 214_000,
         "smart_degen_count": 34, "renowned_count": 5, "price_usd": 2.41,
         "change_5m": 1.8, "change_1h": None, "launchpad": None, "created_at": None,
-    }
+    }.items()
+    assert row["rug_ratio"] is None and row["is_honeypot"] is None
     # no Decimal leaks: the payload must be JSON-serializable as-is
     import json
 
