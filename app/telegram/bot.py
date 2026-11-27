@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from html import escape as escape_html
 from typing import Any
 
 from sqlalchemy import select
@@ -43,6 +45,18 @@ HELP = (
     "/mute · /unmute — stop or resume push alerts\n\n"
     "Tip: add a chain to filter, e.g. <code>/hot sol</code>."
 )
+ADMIN_HELP = (
+    "\n\n<b>Admin</b>\n"
+    "/adduser @username — allow someone (they then send /start to this bot)\n"
+    "/removeuser @username — revoke access and stop their alerts\n"
+    "/users — who has access"
+)
+USER_RE = re.compile(r"^(?:[a-z0-9_]{5,32}|\d{5,15})$")
+
+
+def normalize_user(value: str | None) -> str:
+    """'@Alice' -> 'alice'; numeric Telegram ids are kept as digits."""
+    return (value or "").strip().lstrip("@").lower()
 
 
 class TelegramHub:
@@ -55,6 +69,9 @@ class TelegramHub:
         self._session_factory = session_factory
         self.chats: set[int] = set()
         self.muted: set[int] = set()
+        # Users added through the bot (/adduser). Users listed in .env are admins.
+        self.dynamic_users: set[str] = set()
+        self.names: dict[int, str] = {}  # chat id -> username/id that registered it
         self._bot = None
         self._dispatcher = None
         self._warned_no_chats = False
@@ -78,6 +95,8 @@ class TelegramHub:
         if isinstance(payload, dict):
             self.chats.update(int(c) for c in payload.get("chats", []))
             self.muted.update(int(c) for c in payload.get("muted", []))
+            self.dynamic_users.update(normalize_user(u) for u in payload.get("users", []))
+            self.names.update({int(c): str(n) for c, n in (payload.get("names") or {}).items()})
 
     async def _save_chats(self) -> None:
         if not self._session_factory:
@@ -85,15 +104,26 @@ class TelegramHub:
         async with self._session_factory() as session:
             await sm.save_snapshot(session, CHATS_KEY, {
                 "chats": sorted(self.chats), "muted": sorted(self.muted),
+                "users": sorted(self.dynamic_users),
+                "names": {str(c): n for c, n in self.names.items()},
             })
             await session.commit()
 
-    def is_allowed(self, chat_id: int, username: str | None) -> bool:
-        if self.allowed_users:
-            return bool(username) and username.lower() in self.allowed_users
-        if self.owner_chat is not None:
-            return chat_id == self.owner_chat
-        return True  # open until an owner is configured; /start then registers
+    def is_admin(self, chat_id: int, username: str | None, user_id: int | None = None) -> bool:
+        """Admins = usernames in .env (TELEGRAM_ALLOWED_USERS) and the TELEGRAM_CHAT_ID owner."""
+        if self.owner_chat is not None and chat_id == self.owner_chat:
+            return True
+        names = {n for n in (normalize_user(username), str(user_id) if user_id else "") if n}
+        return bool(names & self.allowed_users)
+
+    def is_allowed(self, chat_id: int, username: str | None, user_id: int | None = None) -> bool:
+        everyone = self.allowed_users | self.dynamic_users
+        if not everyone and self.owner_chat is None:
+            return True  # open until an owner is configured; /start then registers
+        if self.owner_chat is not None and chat_id == self.owner_chat:
+            return True
+        names = {n for n in (normalize_user(username), str(user_id) if user_id else "") if n}
+        return bool(names & everyone)
 
     # ---- sending ----
 
@@ -167,7 +197,8 @@ class TelegramHub:
 
         async def guard(message: Message) -> bool:
             user = message.from_user.username if message.from_user else None
-            if self.is_allowed(message.chat.id, user):
+            uid = message.from_user.id if message.from_user else None
+            if self.is_allowed(message.chat.id, user, uid):
                 return True
             await message.answer("⛔ This bot is private.")
             return False
@@ -176,12 +207,79 @@ class TelegramHub:
         async def start(message: Message) -> None:
             if not await guard(message):
                 return
+            if message.chat.type != "private":
+                # A group would show every alert to all of its members.
+                await message.answer("🔒 Open the bot in a private chat and send /start there.")
+                return
             new = message.chat.id not in self.chats
             self.chats.add(message.chat.id)
             self.muted.discard(message.chat.id)
+            who = message.from_user
+            self.names[message.chat.id] = normalize_user(who.username) or str(who.id)
             await self._save_chats()
             greeting = "✅ Registered — new alerts will be pushed here.\n\n" if new else "👋 Welcome back.\n\n"
-            await message.answer(greeting + HELP, reply_markup=keyboard)
+            admin = self.is_admin(message.chat.id, who.username, who.id)
+            await message.answer(greeting + HELP + (ADMIN_HELP if admin else ""), reply_markup=keyboard)
+
+        async def admin_guard(message: Message) -> bool:
+            if not await guard(message):
+                return False
+            who = message.from_user
+            if not self.is_admin(message.chat.id, who.username if who else None, who.id if who else None):
+                await message.answer("⛔ Admins only.")
+                return False
+            return True
+
+        @router.message(Command("adduser"))
+        async def adduser(message: Message, command: CommandObject) -> None:
+            if not await admin_guard(message):
+                return
+            target = normalize_user(command.args)
+            if not USER_RE.match(target):
+                await message.answer("Usage: <code>/adduser @username</code> (or a numeric Telegram id)")
+                return
+            if target in self.allowed_users or target in self.dynamic_users:
+                await message.answer(f"ℹ️ {escape_html(target)} already has access.")
+                return
+            self.dynamic_users.add(target)
+            await self._save_chats()
+            await message.answer(
+                f"✅ <b>{escape_html(target)}</b> added.\n"
+                "Ask them to open this bot in a private chat and send /start - then they get the alerts."
+            )
+
+        @router.message(Command("removeuser"))
+        async def removeuser(message: Message, command: CommandObject) -> None:
+            if not await admin_guard(message):
+                return
+            target = normalize_user(command.args)
+            if target in self.allowed_users:
+                await message.answer("⛔ That user is an admin set in .env; edit TELEGRAM_ALLOWED_USERS to remove them.")
+                return
+            if target not in self.dynamic_users:
+                await message.answer(f"ℹ️ {escape_html(target or '?')} is not in the list. See /users.")
+                return
+            self.dynamic_users.discard(target)
+            for chat in [c for c, n in self.names.items() if n == target]:
+                self.chats.discard(chat)
+                self.muted.discard(chat)
+                self.names.pop(chat, None)
+            await self._save_chats()
+            await message.answer(f"✅ <b>{escape_html(target)}</b> removed and will no longer receive alerts.")
+
+        @router.message(Command("users"))
+        async def users(message: Message) -> None:
+            if not await admin_guard(message):
+                return
+            registered = set(self.names.values())
+            lines = ["<b>👥 Access list</b>"]
+            for name in sorted(self.allowed_users):
+                state = "✅ registered" if name in registered else "(not started yet)"
+                lines.append(f"• {escape_html(name)} — admin {state}")
+            for name in sorted(self.dynamic_users):
+                state = "✅ registered" if name in registered else "⏳ waiting for /start"
+                lines.append(f"• {escape_html(name)} — {state}")
+            await message.answer("\n".join(lines))
 
         @router.message(Command("help"))
         async def help_(message: Message) -> None:

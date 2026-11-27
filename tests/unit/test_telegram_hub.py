@@ -83,3 +83,99 @@ async def test_disabled_hub_never_sends_and_chats_persist():
     assert fresh.chats == {10, 11} and fresh.muted == {11}
     assert fresh.build_dispatcher() is not None
     await engine.dispose()
+
+
+# ---- admin commands (/adduser /removeuser /users) driven through the real dispatcher ----
+
+from datetime import UTC, datetime  # noqa: E402
+
+from aiogram import Bot  # noqa: E402
+from aiogram.types import Chat, Message, Update, User  # noqa: E402
+
+
+class Conversation:
+    def __init__(self, monkeypatch, hub):
+        self.hub = hub
+        self.bot = Bot(f"123456:{'A' * 35}")
+        self.dispatcher = hub.build_dispatcher()
+        self.replies: list[str] = []
+        self._id = 0
+
+        async def fake_answer(message_self, text, **kwargs):
+            self.replies.append(text)
+
+        monkeypatch.setattr(Message, "answer", fake_answer)
+
+    async def say(self, username, text, user_id=None, chat_type="private", chat_id=None):
+        self._id += 1
+        uid = user_id or abs(hash(username)) % 10**9 + 10**6
+        message = Message(
+            message_id=self._id, date=datetime.now(UTC), text=text,
+            chat=Chat(id=chat_id or uid, type=chat_type),
+            from_user=User(id=uid, is_bot=False, first_name="x", username=username),
+        )
+        self.replies.clear()
+        await self.dispatcher.feed_update(self.bot, Update(update_id=self._id, message=message))
+        return self.replies[-1] if self.replies else ""
+
+
+async def test_admin_can_add_and_remove_users_through_the_bot(monkeypatch):
+    hub = TelegramHub(settings(telegram_bot_token="t", telegram_allowed_users="boss_user"))
+    chat = Conversation(monkeypatch, hub)
+
+    assert "Registered" in await chat.say("boss_user", "/start")
+    assert "/adduser" in chat.replies[-1]  # admins see the admin help
+    assert "private" in (await chat.say("friend_one", "/start")).lower()  # not allowed yet
+    assert "private" in (await chat.say("friend_one", "/adduser someone_else")).lower()
+
+    assert "added" in await chat.say("boss_user", "/adduser @Friend_One")
+    assert "friend_one" in hub.dynamic_users
+    assert "Registered" in await chat.say("friend_one", "/start")
+    assert "/adduser" not in chat.replies[-1]  # normal users do not see admin help
+    assert len(hub.chats) == 2
+
+    assert "Admins only" in await chat.say("friend_one", "/adduser third_user")
+    assert "Admins only" in await chat.say("friend_one", "/users")
+    listing = await chat.say("boss_user", "/users")
+    assert "boss_user" in listing and "friend_one" in listing
+
+    assert "removed" in await chat.say("boss_user", "/removeuser @friend_one")
+    assert "friend_one" not in hub.dynamic_users and len(hub.chats) == 1
+    assert "private" in (await chat.say("friend_one", "/hot")).lower()  # access revoked at once
+
+
+async def test_admin_edge_cases(monkeypatch):
+    hub = TelegramHub(settings(telegram_bot_token="t", telegram_allowed_users="boss_user"))
+    chat = Conversation(monkeypatch, hub)
+    await chat.say("boss_user", "/start")
+    assert "Usage" in await chat.say("boss_user", "/adduser")
+    assert "Usage" in await chat.say("boss_user", "/adduser a b")
+    assert "already" in await chat.say("boss_user", "/adduser boss_user")
+    assert "admin set in .env" in await chat.say("boss_user", "/removeuser boss_user")
+    assert "not in the list" in await chat.say("boss_user", "/removeuser nobody_here")
+    assert "added" in await chat.say("boss_user", "/adduser 987654321")  # numeric id works
+    assert "987654321" in hub.dynamic_users
+    # a user with no username is recognised by numeric id
+    assert hub.is_allowed(5, None, 987654321) and not hub.is_allowed(5, None, 111111111)
+
+
+async def test_registration_is_private_chats_only(monkeypatch):
+    hub = TelegramHub(settings(telegram_bot_token="t", telegram_allowed_users="boss_user"))
+    chat = Conversation(monkeypatch, hub)
+    reply = await chat.say("boss_user", "/start", chat_type="group", chat_id=-1001)
+    assert "private chat" in reply and -1001 not in hub.chats
+
+
+async def test_added_users_survive_restart():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    hub = TelegramHub(settings(telegram_bot_token="t", telegram_allowed_users="boss_user"), factory)
+    hub.dynamic_users, hub.chats, hub.names = {"friend_one"}, {7}, {7: "friend_one"}
+    await hub._save_chats()
+    fresh = TelegramHub(settings(telegram_bot_token="t", telegram_allowed_users="boss_user"), factory)
+    await fresh.load_chats()
+    assert fresh.dynamic_users == {"friend_one"} and fresh.names == {7: "friend_one"}
+    assert fresh.is_allowed(7, "Friend_One")
+    await engine.dispose()

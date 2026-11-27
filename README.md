@@ -118,6 +118,18 @@ GeckoTerminal and DexScreener need **no** key.
 3. Start the app (or the worker).
 4. Open your bot in Telegram and send `/start`. You are registered and alerts start arriving.
 
+**Managing access from Telegram.** The usernames in `TELEGRAM_ALLOWED_USERS` are *admins*. Admins
+can let other people in without touching `.env`:
+
+| Command (admins only) | What it does |
+|---|---|
+| `/adduser @username` | allow that person (a numeric Telegram id also works); they then send `/start` to the bot |
+| `/removeuser @username` | revoke access immediately and stop their alerts |
+| `/users` | list admins and added users, and who has already pressed `/start` |
+
+Added users are stored in the local database (survive restarts). They can read data and receive
+alerts, but cannot manage users. Registration only works in **private chats**, never in groups.
+
 ---
 
 ## Configuration reference
@@ -245,6 +257,18 @@ GeckoTerminal و DexScreener **کلید نمی‌خواهند**. نبودن هر
 2. حتماً `TELEGRAM_ALLOWED_USERS=یوزرنیم_شما` را بگذارید (وگرنه هر کسی ربات را پیدا کند می‌تواند ثبت‌نام کند و فید شما را ببیند).
 3. برنامه را اجرا کنید.
 4. در تلگرام به رباتتان `/start` بفرستید؛ ثبت می‌شوید و alert ها می‌رسند.
+
+**مدیریت دسترسی از داخل تلگرام:** یوزرنیم‌هایی که در `TELEGRAM_ALLOWED_USERS` هستند «ادمین» هستند و
+می‌توانند بدون دست زدن به `.env` افراد دیگر را اضافه یا حذف کنند:
+
+| دستور (فقط ادمین) | کار |
+|---|---|
+| `/adduser @username` | آن فرد را مجاز می‌کند (آیدی عددی تلگرام هم قبول است)؛ بعد او باید به ربات `/start` بفرستد |
+| `/removeuser @username` | دسترسی را فوراً قطع می‌کند و دیگر alert نمی‌گیرد |
+| `/users` | فهرست ادمین‌ها و کاربران اضافه‌شده و اینکه چه کسانی `/start` زده‌اند |
+
+کاربران اضافه‌شده در دیتابیس محلی ذخیره می‌شوند (بعد از ری‌استارت هم می‌مانند). آن‌ها فقط داده را می‌بینند و
+alert می‌گیرند و نمی‌توانند کاربر اضافه یا حذف کنند. ثبت‌نام فقط در **چت خصوصی** ممکن است، نه در گروه.
 
 ## تنظیمات مهم
 
