@@ -257,6 +257,14 @@ pytest -q
 python scripts/check_secrets.py
 ```
 
+## License
+
+Copyright (C) 2026 0xAizam. Token Radar is free software: you can redistribute it and/or modify it
+under the terms of the **GNU General Public License v3.0** (or, at your option, any later version).
+It is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**; see the
+[LICENSE](LICENSE) file. Anyone who distributes a modified version must also publish its source
+under the same license. Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Disclaimer
 
 For information only. Not financial advice. Memecoins are extremely risky and many are scams;
@@ -393,6 +401,13 @@ alert می‌گیرند و نمی‌توانند کاربر اضافه یا حذ
 * اگر توکن ربات لو رفت: در BotFather دستور `/revoke` را بزنید و توکن جدید را در `.env` بگذارید.
 
 جزئیات بیشتر: [`SECURITY.md`](SECURITY.md)
+
+## لایسنس
+
+Copyright (C) 2026 0xAizam. Token Radar نرم‌افزار آزاد است: می‌توانید آن را تحت شرایط **GNU General Public License
+نسخهٔ ۳** (یا به انتخاب خودتان هر نسخهٔ بعدی) بازتوزیع یا تغییر دهید. این برنامه به امید مفید بودن و **بدون هیچ
+ضمانتی** منتشر شده است؛ متن کامل در فایل [LICENSE](LICENSE) است. هر کس نسخهٔ تغییریافته را منتشر کند باید
+کد آن را هم با همین لایسنس منتشر کند. اطلاعیه‌های اشخاص ثالث: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## سلب مسئولیت
 
