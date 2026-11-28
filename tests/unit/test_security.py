@@ -11,7 +11,7 @@ from app.utils.logging import RedactSecrets, redact
 from tests.unit.test_api_v1 import Env, make_settings
 
 BOT_TOKEN = "123456789:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
-PUBLIC = {("POST", "/api/v1/auth/login")}
+PUBLIC = {("POST", "/api/v1/auth/login"), ("POST", "/api/v1/auth/register")}   # register answers 403 while closed (the default)
 OPEN_LEGACY = {"/", "/ui", "/health", "/docs", "/redoc", "/openapi.json"}
 
 

@@ -17,6 +17,7 @@ from app.api.v1.common import (
     require_access,
     require_staff,
 )
+from app.config.settings import get_settings
 from app.database.migrate import head_revision
 from app.database.models import (
     AlertRule,
@@ -29,8 +30,9 @@ from app.database.models import (
     Wallet,
 )
 from app.database.session import get_session
-from app.services import accounts
+from app.services import accounts, plans
 from app.services import wallet_intel as wi
+from app.utils.ratelimit import RateLimiter
 
 public = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 router = APIRouter(prefix="/api/v1", tags=["accounts"])
@@ -61,7 +63,17 @@ class NewUser(BaseModel):
     role: str = "user"
 
 
+LOGIN_LIMITER = RateLimiter(limit=30, window_seconds=600)      # per client address, on top of the per-account lockout
+REGISTER_LIMITER = RateLimiter(limit=5, window_seconds=3600)
+
+
+class RegisterIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=200, repr=False)
+
+
 class UserPatch(BaseModel):
+    plan: str | None = None
     role: str | None = None
     disabled: bool | None = None
     password: str | None = Field(None, max_length=200, repr=False)
@@ -71,6 +83,8 @@ class UserPatch(BaseModel):
 
 @public.post("/login", summary="Log in; returns a session token (shown once)")
 async def login(body: LoginIn, request: Request, session: AsyncSession = Depends(get_session)):
+    if not LOGIN_LIMITER.allow(_ip(request) or "?"):
+        raise ApiError(429, "rate_limited", "Too many login attempts from this address; wait a few minutes.")
     try:
         token, user = await accounts.login(session, body.username, body.password)
     except accounts.LoginError as exc:
@@ -78,6 +92,20 @@ async def login(body: LoginIn, request: Request, session: AsyncSession = Depends
         raise ApiError(401, "unauthorized", str(exc)) from exc
     await accounts.audit(session, user.username, "login", ip=_ip(request))
     return ok({"token": token, "token_type": "Bearer", "expires_in_days": accounts.SESSION_DAYS, "user": accounts.user_dict(user)})
+
+
+@public.post("/register", status_code=201, summary="Self-service sign-up (only when REGISTRATION_ENABLED=true)")
+async def register(body: RegisterIn, request: Request, session: AsyncSession = Depends(get_session)):
+    if not get_settings().registration_enabled:
+        raise ApiError(403, "registration_disabled", "Sign-up is closed: ask an administrator to create your account.")
+    if not REGISTER_LIMITER.allow(_ip(request) or "?"):
+        raise ApiError(429, "rate_limited", "Too many sign-ups from this address; try again later.")
+    try:
+        user = await accounts.create_user(session, body.username, body.password, "user")     # always a normal, free account
+    except accounts.AccountError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+    await accounts.audit(session, user.username, "registered", ip=_ip(request))
+    return ok(accounts.user_dict(user), note="You can log in now.")
 
 
 # ------------------------------------------------------------------ own account
@@ -115,6 +143,16 @@ async def change_password(body: PasswordIn, request: Request, principal: Princip
         raise ApiError(422, "validation_error", str(exc)) from exc
     await accounts.audit(session, user.username, "password_changed", ip=_ip(request))
     return ok({"changed": True})
+
+
+@router.get("/auth/usage", summary="My plan, limits and current usage")
+async def my_usage(principal: Principal = Depends(require_access), session: AsyncSession = Depends(get_session)):
+    user = await _me(session, principal)
+    limits = plans.limits(user.plan, get_settings())
+    used = await plans.usage(session, user.id)
+    unlimited = user.role == "admin"
+    return ok({"plan": user.plan, "unlimited": unlimited,
+               "items": {k: {"used": used[k], "limit": None if unlimited else limits[k]} for k in plans.LIMIT_KEYS}})
 
 
 @router.get("/auth/tokens", summary="My API keys and sessions (secrets are never shown again)")
@@ -180,6 +218,11 @@ async def admin_patch_user(user_id: int, body: UserPatch, request: Request, prin
         raise ApiError(422, "validation_error", "You cannot disable or demote your own account.")
     changes = []
     try:
+        if body.plan is not None:
+            if body.plan not in plans.PLAN_NAMES:
+                raise accounts.AccountError("plan must be one of: " + ", ".join(plans.PLAN_NAMES))
+            user.plan = body.plan
+            changes.append(f"plan={body.plan}")
         if body.role is not None:
             if body.role not in accounts.ROLES:
                 raise accounts.AccountError("role must be user or admin")

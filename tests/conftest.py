@@ -48,3 +48,13 @@ def real_limiter(monkeypatch, tmp_path):
 @pytest.fixture
 def real_find_token():
     return _REAL_FIND_TOKEN
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limiters():
+    """The login / sign-up limiters are per process; every test starts with a clean allowance."""
+    from app.api.v1 import accounts as accounts_api
+
+    accounts_api.LOGIN_LIMITER.reset()
+    accounts_api.REGISTER_LIMITER.reset()
+    yield

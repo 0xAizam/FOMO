@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     wallet_registry_profits_hours: float = Field(default=24, ge=1)   # same, for every other known wallet
     early_entry_window_hours: float = Field(default=24, gt=0, le=168)
     early_entry_budget: int = Field(default=3, ge=1, le=20)          # GMGN requests per pass for early entries
+    registration_enabled: bool = False  # open self-service sign-up (otherwise an administrator creates accounts)
+    max_rules_per_bot: int = Field(default=20, ge=0, le=1000)
+    premium_limit_multiplier: int = Field(default=10, ge=1, le=1000)
     max_saved_filters_per_user: int = Field(default=20, ge=0, le=500)
     max_favorites_per_user: int = Field(default=200, ge=0, le=5000)
     max_bots_per_user: int = Field(default=3, ge=0, le=100)  # tenant limit for role=user accounts

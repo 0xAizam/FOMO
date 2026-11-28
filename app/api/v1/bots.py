@@ -25,7 +25,7 @@ from app.api.v1.common import (
 )
 from app.config.settings import get_settings
 from app.database.session import get_session
-from app.services import accounts, bot_crypto
+from app.services import accounts, bot_crypto, plans
 from app.services import bots as bots_service
 from app.services import wallet_intel as wi
 
@@ -119,11 +119,11 @@ async def add_bot(body: BotIn, request: Request, principal: Principal = Depends(
 
     from app.database.models import Bot
 
-    if not principal.is_staff:
-        limit = get_settings().max_bots_per_user
+    limit = plans.limit_for(principal, "bots", get_settings())
+    if limit is not None:
         owned = await session.scalar(select(func.count()).select_from(Bot).where(Bot.owner_user_id == principal.user_id)) or 0
         if owned >= limit:
-            raise ApiError(422, "validation_error", f"Bot limit reached ({limit} per account).")
+            raise ApiError(422, "validation_error", f"Bot limit reached ({limit} on the {principal.plan} plan).")
     token = body.token.strip()
     info: dict[str, Any] = {}
     if not bot_crypto.valid_token_format(token):
@@ -224,6 +224,15 @@ async def list_rules(bot_id: int, principal: Principal = Depends(require_access)
 async def add_rule(bot_id: int, body: RuleIn, principal: Principal = Depends(require_access),
                    session: AsyncSession = Depends(get_session)):
     await _bot(session, principal, bot_id)
+    limit = plans.limit_for(principal, "rules_per_bot", get_settings())
+    if limit is not None:
+        from sqlalchemy import func, select
+
+        from app.database.models import AlertRule
+
+        have = await session.scalar(select(func.count()).select_from(AlertRule).where(AlertRule.bot_id == bot_id)) or 0
+        if have >= limit:
+            raise ApiError(422, "validation_error", f"Rule limit reached ({limit} per bot on the {principal.plan} plan).")
     try:
         rule = await bots_service.add_rule(session, bot_id, body.name, body.kind, body.params, body.bot_user_id,
                                            body.priority, body.cooldown_minutes)

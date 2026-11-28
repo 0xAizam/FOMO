@@ -138,6 +138,7 @@ class Principal:
     user_id: int | None = None
     username: str | None = None
     token_id: int | None = None
+    plan: str = "free"
 
     @property
     def is_staff(self) -> bool:
@@ -185,7 +186,7 @@ async def authenticate(request: Request, session: AsyncSession) -> Principal:
         found = await accounts.resolve_token(session, token)
         if found:
             user, row = found
-            return Principal(role=user.role, via="token", user_id=user.id, username=user.username, token_id=row.id)
+            return Principal(role=user.role, via="token", user_id=user.id, username=user.username, token_id=row.id, plan=user.plan)
         raise ApiError(401, "unauthorized", "Invalid, expired or revoked token.")
     if keys:
         raise ApiError(401, "unauthorized", "A valid API key or login token is required (Authorization: Bearer <token>).")

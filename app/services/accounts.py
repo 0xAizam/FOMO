@@ -79,7 +79,7 @@ def hash_token(token: str) -> str:
 # ------------------------------------------------------------------ users
 
 def user_dict(user: User) -> dict[str, Any]:
-    return {"id": user.id, "username": user.username, "role": user.role, "disabled": bool(user.disabled),
+    return {"id": user.id, "username": user.username, "role": user.role, "plan": user.plan, "disabled": bool(user.disabled),
             "locked_until": _aware(user.locked_until), "created_at": _aware(user.created_at),
             "last_login_at": _aware(user.last_login_at)}
 

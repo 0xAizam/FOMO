@@ -14,6 +14,7 @@ from app.config.settings import get_settings
 from app.database.models import FavoriteToken, SavedFilter
 from app.database.session import get_session
 from app.services import discovery_filters as df
+from app.services import plans
 from app.services import wallet_intel as wi
 
 router = APIRouter(prefix="/api/v1", dependencies=[Access], tags=["discovery"])
@@ -38,8 +39,9 @@ async def presets():
                "filters": [{"name": k, "type": t, "description": d} for k, (t, d) in df.FILTERS.items()]})
 
 
-def _limit_reached(count: int, principal: Principal, setting: int) -> bool:
-    return (not principal.is_staff) and count >= setting
+def _limit_reached(count: int, principal: Principal, key: str) -> bool:
+    limit = plans.limit_for(principal, key, get_settings())
+    return limit is not None and count >= limit
 
 
 @router.get("/discovery/filters", summary="My saved filters")
@@ -57,8 +59,8 @@ async def save_filter(body: FilterIn, principal: Principal = Depends(require_acc
     if not params:
         raise ApiError(422, "validation_error", "a saved filter needs at least one filter")
     count = await session.scalar(select(func.count()).select_from(SavedFilter).where(SavedFilter.owner_user_id == principal.user_id)) or 0
-    if _limit_reached(count, principal, get_settings().max_saved_filters_per_user):
-        raise ApiError(422, "validation_error", f"Saved-filter limit reached ({get_settings().max_saved_filters_per_user}).")
+    if _limit_reached(count, principal, "saved_filters"):
+        raise ApiError(422, "validation_error", f"Saved-filter limit reached ({plans.limit_for(principal, 'saved_filters', get_settings())} on the {principal.plan} plan).")
     if await session.scalar(select(SavedFilter.id).where(SavedFilter.owner_user_id == principal.user_id, SavedFilter.name == body.name.strip())):
         raise ApiError(422, "validation_error", "you already have a filter with that name")
     row = SavedFilter(owner_user_id=principal.user_id, name=body.name.strip(), params=params)
@@ -86,8 +88,8 @@ async def list_favorites(principal: Principal = Depends(require_access), session
 @router.post("/favorites", status_code=201, summary="Mark a token as favourite")
 async def add_favorite(body: FavoriteIn, principal: Principal = Depends(require_access), session: AsyncSession = Depends(get_session)):
     count = await session.scalar(select(func.count()).select_from(FavoriteToken).where(FavoriteToken.owner_user_id == principal.user_id)) or 0
-    if _limit_reached(count, principal, get_settings().max_favorites_per_user):
-        raise ApiError(422, "validation_error", f"Favourites limit reached ({get_settings().max_favorites_per_user}).")
+    if _limit_reached(count, principal, "favorites"):
+        raise ApiError(422, "validation_error", f"Favourites limit reached ({plans.limit_for(principal, 'favorites', get_settings())} on the {principal.plan} plan).")
     if await session.scalar(select(FavoriteToken.id).where(
             FavoriteToken.owner_user_id == principal.user_id, FavoriteToken.chain == body.chain,
             func.lower(FavoriteToken.address) == body.address.lower())):
