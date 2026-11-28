@@ -445,6 +445,7 @@ class Bot(Base):
     telegram_id: Mapped[int | None] = mapped_column(BigInteger)
     username: Mapped[str | None] = mapped_column(String(80))
     owner_user_id: Mapped[int | None]  # tenant owner (None = the local owner / platform)
+    settings: Mapped[dict | None] = mapped_column(JSON)
     enabled: Mapped[bool] = mapped_column(default=True)
     last_error: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -478,6 +479,8 @@ class AlertRule(Base):
     name: Mapped[str] = mapped_column(String(80))
     kind: Mapped[str] = mapped_column(String(30))
     params: Mapped[dict | None] = mapped_column(JSON)
+    priority: Mapped[str] = mapped_column(String(8), default="normal")  # low | normal | high
+    cooldown_minutes: Mapped[int] = mapped_column(default=0)
     enabled: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (Index("ix_alert_rules_bot", "bot_id"),)
@@ -491,7 +494,15 @@ class AlertDelivery(Base):
     rule_id: Mapped[int]
     bot_user_id: Mapped[int]
     dedupe_key: Mapped[str] = mapped_column(String(200))
-    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # first attempt
+    status: Mapped[str] = mapped_column(String(10), default="sent")  # sent | failed | dead | suppressed
+    attempts: Mapped[int] = mapped_column(default=1)
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    subject: Mapped[str | None] = mapped_column(String(160))
+    kind: Mapped[str | None] = mapped_column(String(30))
+    priority: Mapped[str | None] = mapped_column(String(8))
+    text: Mapped[str | None] = mapped_column(Text)
     __table_args__ = (UniqueConstraint("rule_id", "bot_user_id", "dedupe_key", name="uq_alert_delivery"),)
 
 

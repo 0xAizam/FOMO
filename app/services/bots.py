@@ -19,7 +19,6 @@ from app.services import bot_crypto
 
 LEVELS = ("viewer", "trader", "admin")
 USER_RE = re.compile(r"^(?:[a-z0-9_]{5,32}|\d{5,15})$")
-RULE_KINDS = ("consensus_signal", "early_entry")
 
 
 class BotError(ValueError):
@@ -43,7 +42,7 @@ def level_at_least(level: str, needed: str) -> bool:
 def bot_dict(bot: Bot) -> dict[str, Any]:
     """Public view: never contains the token or anything derived from it except the bot's public numeric id."""
     return {"id": bot.id, "name": bot.name, "username": bot.username, "telegram_id": bot.telegram_id,
-            "enabled": bool(bot.enabled), "last_error": bot.last_error, "owner_user_id": bot.owner_user_id,
+            "enabled": bool(bot.enabled), "last_error": bot.last_error, "owner_user_id": bot.owner_user_id, "settings": bot.settings or {},
             "created_at": _aware(bot.created_at), "token": "stored encrypted"}
 
 
@@ -175,51 +174,124 @@ async def remove_user(session: AsyncSession, bot_id: int, username: str) -> bool
 
 # ------------------------------------------------------------------ rules
 
+PRIORITIES = ("low", "normal", "high")
+LIFECYCLE_STAGES = ("newly_launched", "early_discovery", "accumulation", "momentum", "distribution", "declining", "inactive",
+                    "high_risk", "consolidation")
+# kind -> {parameter: (type, default, min, max)}; a missing parameter takes its default
+RULE_SPECS: dict[str, dict[str, tuple[str, Any, float | None, float | None]]] = {
+    "consensus_signal": {},
+    "early_entry": {"min_score": ("float", 60.0, 0, 100)},
+    "smart_money_buy": {"min_usd": ("float", 1000.0, 0, None)},
+    "smart_money_sell": {"min_usd": ("float", 1000.0, 0, None)},
+    "multi_smart_buys": {"min_wallets": ("int", 3, 2, 50), "window_minutes": ("int", 60, 5, 1440)},
+    "whale_accumulation": {"min_net_usd": ("float", 20_000.0, 0, None), "window_minutes": ("int", 60, 5, 1440)},
+    "whale_distribution": {"min_net_usd": ("float", 20_000.0, 0, None), "window_minutes": ("int", 60, 5, 1440)},
+    "wallet_cluster_activity": {"window_minutes": ("int", 60, 5, 1440)},
+    "lifecycle_change": {},
+}
+RULE_KINDS = tuple(RULE_SPECS)
+BOT_SETTING_KEYS = {"networks", "alert_types", "min_score", "min_liquidity_usd", "min_volume_usd", "max_risk_score", "alerts_paused"}
+
+
 def validate_rule(kind: str, params: dict[str, Any] | None) -> dict[str, Any]:
     params = dict(params or {})
-    if kind not in RULE_KINDS:
+    if kind not in RULE_SPECS:
         raise BotError("kind must be one of: " + ", ".join(RULE_KINDS))
     clean: dict[str, Any] = {}
-    chains = params.get("chains")
+    chains = params.pop("chains", None)
     if chains:
         if not isinstance(chains, list) or not all(isinstance(c, str) for c in chains):
             raise BotError("chains must be a list of chain names")
         clean["chains"] = sorted({c.lower() for c in chains})
     if kind == "consensus_signal":
-        level = params.get("min_level", "moderate")
+        level = params.pop("min_level", "moderate")
         if level not in ("weak", "moderate", "strong", "very_strong"):
             raise BotError("min_level must be weak, moderate, strong or very_strong")
         clean["min_level"] = level
-    else:
-        score = params.get("min_score", 60)
-        if not isinstance(score, (int, float)) or isinstance(score, bool) or not 0 <= score <= 100:
-            raise BotError("min_score must be a number between 0 and 100")
-        clean["min_score"] = float(score)
-    unknown = set(params) - {"chains", "min_level", "min_score"}
-    if unknown:
-        raise BotError("unknown parameter(s): " + ", ".join(sorted(unknown)))
+    if kind == "lifecycle_change":
+        stages = params.pop("stages", None)
+        if stages:
+            if not isinstance(stages, list) or not set(stages) <= set(LIFECYCLE_STAGES):
+                raise BotError("stages must be a list of: " + ", ".join(LIFECYCLE_STAGES))
+            clean["stages"] = sorted(set(stages))
+    for name, (kind_, default, low, high) in RULE_SPECS[kind].items():
+        value = params.pop(name, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise BotError(f"{name} must be a number")
+        if (low is not None and value < low) or (high is not None and value > high):
+            raise BotError(f"{name} must be between {low} and {high if high is not None else 'infinity'}")
+        clean[name] = float(value) if kind_ == "float" else int(value)
+    if params:
+        raise BotError("unknown parameter(s): " + ", ".join(sorted(params)))
     return clean
 
 
+def validate_bot_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
+    settings = dict(settings or {})
+    unknown = set(settings) - BOT_SETTING_KEYS
+    if unknown:
+        raise BotError("unknown setting(s): " + ", ".join(sorted(unknown)))
+    clean: dict[str, Any] = {}
+    for key in ("networks", "alert_types"):
+        value = settings.get(key)
+        if value:
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise BotError(f"{key} must be a list of strings")
+            if key == "alert_types" and not set(value) <= set(RULE_KINDS):
+                raise BotError("alert_types must be a subset of: " + ", ".join(RULE_KINDS))
+            clean[key] = sorted({v.lower() for v in value})
+    for key, high in (("min_score", 100), ("max_risk_score", 100), ("min_liquidity_usd", None), ("min_volume_usd", None)):
+        value = settings.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or (high is not None and value > high):
+            raise BotError(f"{key} must be a number between 0 and {high if high is not None else 'infinity'}")
+        clean[key] = float(value)
+    if settings.get("alerts_paused"):
+        clean["alerts_paused"] = True
+    return clean
+
+
+async def update_bot_settings(session: AsyncSession, bot_id: int, settings: dict[str, Any]) -> Bot:
+    bot = await get_bot(session, bot_id)
+    bot.settings, bot.updated_at = validate_bot_settings(settings), datetime.now(UTC)
+    await session.commit()
+    return bot
+
+
 async def add_rule(session: AsyncSession, bot_id: int, name: str, kind: str, params: dict[str, Any] | None,
-                   bot_user_id: int | None = None) -> AlertRule:
+                   bot_user_id: int | None = None, priority: str = "normal", cooldown_minutes: int = 0) -> AlertRule:
     await get_bot(session, bot_id)
     if not (name or "").strip() or len(name) > 80:
         raise BotError("name is required (max 80 characters)")
+    if priority not in PRIORITIES:
+        raise BotError("priority must be one of: " + ", ".join(PRIORITIES))
+    if not 0 <= cooldown_minutes <= 10_080:
+        raise BotError("cooldown_minutes must be between 0 and 10080")
     if bot_user_id is not None:
         user = await session.get(BotUser, bot_user_id)
         if user is None or user.bot_id != bot_id:
             raise BotError("that user does not belong to this bot")
-    rule = AlertRule(bot_id=bot_id, bot_user_id=bot_user_id, name=name.strip(), kind=kind,
-                     params=validate_rule(kind, params), enabled=True)
+    rule = AlertRule(bot_id=bot_id, bot_user_id=bot_user_id, name=name.strip(), kind=kind, priority=priority,
+                     cooldown_minutes=cooldown_minutes, params=validate_rule(kind, params), enabled=True)
     session.add(rule)
+    await session.commit()
+    return rule
+
+
+async def set_rule_enabled(session: AsyncSession, bot_id: int, rule_id: int, enabled: bool) -> AlertRule | None:
+    rule = await session.get(AlertRule, rule_id)
+    if rule is None or rule.bot_id != bot_id:
+        return None
+    rule.enabled = enabled
     await session.commit()
     return rule
 
 
 def rule_dict(rule: AlertRule) -> dict[str, Any]:
     return {"id": rule.id, "bot_id": rule.bot_id, "bot_user_id": rule.bot_user_id, "name": rule.name, "kind": rule.kind,
-            "params": rule.params or {}, "enabled": bool(rule.enabled), "created_at": _aware(rule.created_at)}
+            "params": rule.params or {}, "priority": rule.priority, "cooldown_minutes": rule.cooldown_minutes,
+            "enabled": bool(rule.enabled), "created_at": _aware(rule.created_at)}
 
 
 async def list_rules(session: AsyncSession, bot_id: int) -> list[AlertRule]:

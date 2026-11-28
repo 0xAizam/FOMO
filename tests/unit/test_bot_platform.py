@@ -192,9 +192,12 @@ async def test_failed_sends_are_retried_not_marked_delivered(factory):
         s.add(signal(1))
         await s.commit()
         assert (await alert_rules.dispatch(s, Outbox(fail=True), now=NOW))["failed"] == 1
-        assert (await s.scalars(select(AlertDelivery))).all() == []
+        row = (await s.scalars(select(AlertDelivery))).one()
+        assert row.status == "failed" and row.attempts == 1 and row.last_error and row.next_retry_at is not None   # recorded, not delivered
         ok = Outbox()
-        assert (await alert_rules.dispatch(s, ok, now=NOW))["sent"] == 1 and len(ok.sent) == 1
+        assert (await alert_rules.dispatch(s, ok, now=NOW))["skipped"] == 1 and ok.sent == []      # backoff: not retried immediately
+        assert (await alert_rules.dispatch(s, ok, now=NOW + timedelta(minutes=2)))["retried"] == 1 and len(ok.sent) == 1
+        assert (await s.scalars(select(AlertDelivery))).one().status == "sent"
 
         async def boom(*_):
             raise RuntimeError("telegram down")

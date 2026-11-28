@@ -9,11 +9,20 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.common import Access, ApiError, Principal, ok, require_access
+from app.api.v1.common import (
+    Access,
+    ApiError,
+    Page,
+    Principal,
+    ok,
+    paged,
+    pagination,
+    require_access,
+)
 from app.config.settings import get_settings
 from app.database.session import get_session
 from app.services import accounts, bot_crypto
@@ -47,6 +56,12 @@ class RuleIn(BaseModel):
     kind: str
     params: dict[str, Any] = {}
     bot_user_id: int | None = None
+    priority: str = "normal"
+    cooldown_minutes: int = Field(0, ge=0, le=10_080, description="minimum minutes between alerts about the same token for one user")
+
+
+class SettingsIn(BaseModel):
+    settings: dict[str, Any]
 
 
 class EnabledIn(BaseModel):
@@ -210,7 +225,8 @@ async def add_rule(bot_id: int, body: RuleIn, principal: Principal = Depends(req
                    session: AsyncSession = Depends(get_session)):
     await _bot(session, principal, bot_id)
     try:
-        rule = await bots_service.add_rule(session, bot_id, body.name, body.kind, body.params, body.bot_user_id)
+        rule = await bots_service.add_rule(session, bot_id, body.name, body.kind, body.params, body.bot_user_id,
+                                           body.priority, body.cooldown_minutes)
     except (bots_service.BotError, LookupError) as exc:
         raise _refuse(exc) from exc
     return ok(wi._json_safe(bots_service.rule_dict(rule)))
@@ -223,3 +239,87 @@ async def delete_rule(bot_id: int, rule_id: int, principal: Principal = Depends(
     if not await bots_service.delete_rule(session, bot_id, rule_id):
         raise ApiError(404, "not_found", "unknown rule")
     return ok({"deleted": rule_id})
+
+
+@router.patch("/bots/{bot_id}/rules/{rule_id}", summary="Pause or resume one alert rule")
+async def toggle_rule(bot_id: int, rule_id: int, body: EnabledIn, principal: Principal = Depends(require_access),
+                      session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
+    rule = await bots_service.set_rule_enabled(session, bot_id, rule_id, body.enabled)
+    if rule is None:
+        raise ApiError(404, "not_found", "unknown rule")
+    return ok(wi._json_safe(bots_service.rule_dict(rule)))
+
+
+# ------------------------------------------------------------------ per-bot settings, history, health
+
+@router.patch("/bots/{bot_id}/settings", summary="Per-bot alert settings (networks, types, thresholds, pause)")
+async def patch_settings(bot_id: int, body: SettingsIn, principal: Principal = Depends(require_access),
+                         session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
+    try:
+        bot = await bots_service.update_bot_settings(session, bot_id, body.settings)
+    except bots_service.BotError as exc:
+        raise _refuse(exc) from exc
+    return ok(bots_service.bot_dict(bot), note="Settings filter every alert of this bot; an unknown value never satisfies a threshold.")
+
+
+@router.get("/bots/{bot_id}/messages", summary="Delivery history of a bot's alerts")
+async def message_history(bot_id: int, status: str | None = Query(None, pattern="^(sent|failed|dead|suppressed)$"),
+                          kind: str | None = Query(None, max_length=30), page: Page = Depends(pagination),
+                          principal: Principal = Depends(require_access), session: AsyncSession = Depends(get_session)):
+    from sqlalchemy import func, select
+
+    from app.database.models import AlertDelivery, AlertRule, BotUser
+
+    await _bot(session, principal, bot_id)
+    query = (select(AlertDelivery, AlertRule.name, BotUser.username)
+             .join(AlertRule, AlertRule.id == AlertDelivery.rule_id).join(BotUser, BotUser.id == AlertDelivery.bot_user_id)
+             .where(AlertRule.bot_id == bot_id))
+    if status:
+        query = query.where(AlertDelivery.status == status)
+    if kind:
+        query = query.where(AlertDelivery.kind == kind)
+    total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = (await session.execute(query.order_by(AlertDelivery.id.desc()).offset(page.offset).limit(page.limit))).all()
+    items = [{"id": d.id, "rule": rule, "user": user, "kind": d.kind, "priority": d.priority, "subject": d.subject, "status": d.status,
+              "attempts": d.attempts, "last_error": d.last_error, "next_retry_at": d.next_retry_at, "at": d.sent_at,
+              "text": d.text} for d, rule, user in rows]
+    return paged(wi._json_safe(items), page, total=total, source="alert_deliveries")
+
+
+@router.post("/bots/{bot_id}/messages/{delivery_id}/retry", summary="Retry a failed or dead delivery now")
+async def retry_message(bot_id: int, delivery_id: int, principal: Principal = Depends(require_access),
+                        session: AsyncSession = Depends(get_session)):
+    from app.database.models import AlertDelivery, AlertRule
+
+    await _bot(session, principal, bot_id)
+    row = await session.get(AlertDelivery, delivery_id)
+    rule = await session.get(AlertRule, row.rule_id) if row else None
+    if row is None or rule is None or rule.bot_id != bot_id:
+        raise ApiError(404, "not_found", "unknown delivery")
+    if row.status not in ("failed", "dead"):
+        raise ApiError(422, "validation_error", "only failed or dead deliveries can be retried")
+    row.status, row.attempts, row.next_retry_at = "failed", 1, datetime.now(UTC)
+    await session.commit()
+    return ok({"id": row.id, "status": row.status}, note="The worker retries it within about 20 seconds.")
+
+
+@router.get("/bots/{bot_id}/health", summary="Delivery health of a bot over the last 24 hours")
+async def bot_health(bot_id: int, principal: Principal = Depends(require_access), session: AsyncSession = Depends(get_session)):
+    from sqlalchemy import select
+
+    from app.database.models import AlertDelivery, AlertRule
+
+    bot = await _bot(session, principal, bot_id)
+    since = datetime.now(UTC) - timedelta(hours=24)
+    rows = (await session.execute(select(AlertDelivery.status, AlertDelivery.last_error, AlertDelivery.sent_at)
+                                  .join(AlertRule, AlertRule.id == AlertDelivery.rule_id)
+                                  .where(AlertRule.bot_id == bot_id, AlertDelivery.sent_at >= since))).all()
+    counts = {s: sum(1 for r in rows if r[0] == s) for s in ("sent", "failed", "dead", "suppressed")}
+    errors: dict[str, int] = {}
+    for status, error, _ in rows:
+        if error and status in ("failed", "dead"):
+            errors[error] = errors.get(error, 0) + 1
+    return ok({"bot": bots_service.bot_dict(bot), "last_24h": counts, "top_errors": sorted(errors.items(), key=lambda kv: -kv[1])[:5],
+               "alerts_paused": bool((bot.settings or {}).get("alerts_paused"))})

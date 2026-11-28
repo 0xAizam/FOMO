@@ -1,85 +1,281 @@
-"""Deliver alert rules: new stored signals / early entries -> the users of a bot, once each.
+"""Smart alert engine: rule kinds -> matching events -> the users of a bot, with cooldown, priority, history and retries.
 
 * a rule only sees events created AFTER the rule (no flood of history);
-* expired, muted and not-yet-registered users are skipped;
-* an event is recorded in ``alert_deliveries`` only after it was really sent, so a failed send is retried next pass and
-  a successful one is never repeated.
+* expired, muted and not-yet-registered users are skipped, and a bot with ``alerts_paused`` sends nothing;
+* the bot's settings (networks, alert types, minimum score / liquidity / volume, maximum risk) filter every event; a
+  value that is not known for an event never satisfies a threshold;
+* every attempt is recorded in ``alert_deliveries`` (the message history): ``sent``, ``failed`` (retried with
+  exponential backoff 1 min, 5 min, 30 min, 2 h, 12 h), ``dead`` (gave up after 6 attempts) or ``suppressed``
+  (cooldown for the same token); a delivered event is never sent twice;
+* high-priority events go first in a pass and are prefixed with 🚨.
+
+Not implemented because the providers give no history to detect them from (they would need snapshots collected over
+time first): new-token feed, liquidity increase/removal, volume spike, holder growth, risk increase, consensus change.
 """
 
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analyzers.consensus import LEVELS
-from app.database.models import AlertDelivery, AlertRule, Bot, EarlyEntry, Signal
+from app.database.models import (
+    AlertDelivery,
+    AlertRule,
+    Bot,
+    EarlyEntry,
+    Signal,
+    SmartMoneyTrade,
+    TokenLifecycleEvent,
+)
 from app.services import bots as bot_service
 from app.services import early_entries as ee
+from app.services import intelligence as intel
 from app.services import signals as signal_service
-from app.telegram.formatter import format_early_entry_alert, format_signal_alert
+from app.services.smart_money import load_snapshot
+from app.telegram.formatter import (
+    escape,
+    format_early_entry_alert,
+    format_signal_alert,
+    money,
+    short,
+    token_links,
+)
 
 LOGGER = logging.getLogger(__name__)
 MAX_EVENTS_PER_RULE = 20
+MAX_SENDS_PER_PASS = 120
+RETRY_MINUTES = (1, 5, 30, 120, 720)
+MAX_ATTEMPTS = len(RETRY_MINUTES) + 1
+PRIORITY_RANK = {"high": 0, "normal": 1, "low": 2}
+PRIORITY_ICON = {"high": "🚨 ", "normal": "", "low": ""}
 Send = Callable[[int, int, str], Awaitable[bool]]  # (bot_id, chat_id, html) -> delivered?
 
 
-async def _events(session: AsyncSession, rule: AlertRule) -> list[tuple[str, str]]:
-    """[(dedupe_key, html)] for events matching the rule, oldest first."""
+@dataclass
+class Event:
+    key: str
+    kind: str
+    text: str
+    chain: str | None = None
+    token: str | None = None
+    ctx: dict[str, Any] = field(default_factory=dict)  # score, liquidity_usd, volume_usd, risk_score (None = unknown)
+
+    @property
+    def subject(self) -> str | None:
+        return f"{self.chain}:{self.token}" if self.token else None
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+# ------------------------------------------------------------------ events
+
+def _smart_text(title: str, chain: str, token: str, symbol: str | None, lines: list[str]) -> str:
+    return "\n".join([f"{title} · <b>{escape(str(symbol or short(token)))}</b> <i>{escape(chain)}</i>", *lines, token_links(chain, token)])[:4000]
+
+
+async def _hot_context(session: AsyncSession, cache: dict, chain: str, token: str) -> dict[str, Any]:
+    if "rows" not in cache:
+        rows, _ = await load_snapshot(session, "hot_tokens")
+        cache["rows"] = {(r.get("chain"), str(r.get("address", "")).lower()): r for r in rows or []}
+    row = cache["rows"].get((chain, token.lower())) or {}
+    return {"liquidity_usd": row.get("liquidity_usd"), "volume_usd": row.get("volume_usd"), "score": row.get("heat")}
+
+
+async def events_for(session: AsyncSession, rule: AlertRule, now: datetime) -> list[Event]:
     params = rule.params or {}
-    chains = set(params.get("chains") or [])
-    since = rule.created_at
-    out: list[tuple[str, str]] = []
-    if rule.kind == "consensus_signal":
+    since, kind = _aware(rule.created_at), rule.kind
+    cache: dict = {}
+    out: list[Event] = []
+    if kind == "consensus_signal":
         floor = LEVELS.index(params.get("min_level", "moderate"))
-        rows = (await session.scalars(select(Signal).where(Signal.detected_at >= since).order_by(Signal.detected_at))).all()
-        for s in rows:
-            if (chains and s.chain not in chains) or LEVELS.index(s.level) < floor:
-                continue
-            out.append((f"signal:{s.id}", format_signal_alert(signal_service.signal_dict(s))))
-    elif rule.kind == "early_entry":
+        for s in (await session.scalars(select(Signal).where(Signal.detected_at >= since).order_by(Signal.detected_at))).all():
+            if LEVELS.index(s.level) >= floor:
+                out.append(Event(f"signal:{s.id}", kind, format_signal_alert(signal_service.signal_dict(s)), s.chain, s.token_address,
+                                 {"score": float(s.score), "liquidity_usd": float(s.liquidity_usd) if s.liquidity_usd is not None else None,
+                                  "risk_score": float(s.risk_score) if s.risk_score is not None else None}))
+    elif kind == "early_entry":
         floor = float(params.get("min_score", 60))
-        rows = (await session.scalars(select(EarlyEntry).where(
-            EarlyEntry.kind == "entry", EarlyEntry.score.is_not(None), EarlyEntry.created_at >= since
-        ).order_by(EarlyEntry.created_at))).all()
-        for e in rows:
-            if (chains and e.chain not in chains) or float(e.score) < floor:
-                continue
-            out.append((f"early:{e.id}", format_early_entry_alert(ee.entry_dict(e))))
+        for e in (await session.scalars(select(EarlyEntry).where(
+                EarlyEntry.kind == "entry", EarlyEntry.score.is_not(None), EarlyEntry.created_at >= since).order_by(EarlyEntry.created_at))).all():
+            if float(e.score) >= floor:
+                out.append(Event(f"early:{e.id}", kind, format_early_entry_alert(ee.entry_dict(e)), e.chain, e.token_address,
+                                 {"score": float(e.score), **{k: v for k, v in (await _hot_context(session, cache, e.chain, e.token_address)).items() if k != "score"}}))
+    elif kind in ("smart_money_buy", "smart_money_sell"):
+        side, minimum = ("buy" if kind.endswith("buy") else "sell"), float(params.get("min_usd", 1000))
+        for t in (await session.scalars(select(SmartMoneyTrade).where(
+                SmartMoneyTrade.traded_at >= since, SmartMoneyTrade.side == side, SmartMoneyTrade.amount_usd >= minimum)
+                .order_by(SmartMoneyTrade.traded_at))).all():
+            title = "🧠 <b>SMART MONEY BUY</b>" if side == "buy" else "📤 <b>SMART MONEY SELL</b>"
+            line = f"{escape(str(t.wallet_name or short(t.wallet)))} {side} {money(float(t.amount_usd))}"
+            out.append(Event(f"smt:{t.id}", kind, _smart_text(title, t.chain, t.token_address, t.token_symbol, [line]), t.chain, t.token_address,
+                             await _hot_context(session, cache, t.chain, t.token_address)))
+    elif kind in ("multi_smart_buys", "whale_accumulation", "whale_distribution", "wallet_cluster_activity"):
+        window = int(params.get("window_minutes", 60))
+        start = max(since, now - timedelta(minutes=window))
+        rows = (await session.scalars(select(SmartMoneyTrade).where(SmartMoneyTrade.traded_at >= start, SmartMoneyTrade.traded_at <= now))).all()
+        per: dict[tuple[str, str], list[SmartMoneyTrade]] = defaultdict(list)
+        for t in rows:
+            per[(t.chain, t.token_address)].append(t)
+        bucket = int(now.timestamp() // (window * 60))
+        clusters: dict[str, dict[str, str]] = {}
+        for (chain, token), trades in per.items():
+            buys = [t for t in trades if t.side == "buy"]
+            net = sum(float(t.amount_usd or 0) * (1 if t.side == "buy" else -1) for t in trades)
+            symbol = next((t.token_symbol for t in trades if t.token_symbol), None)
+            ctx = await _hot_context(session, cache, chain, token)
+            if kind == "multi_smart_buys":
+                wallets = {t.wallet for t in buys}
+                if len(wallets) >= int(params.get("min_wallets", 3)):
+                    out.append(Event(f"multi:{chain}:{token}:{bucket}", kind, _smart_text("👥 <b>MULTIPLE SMART BUYS</b>", chain, token, symbol,
+                                     [f"{len(wallets)} smart wallets bought {money(sum(float(t.amount_usd or 0) for t in buys))} in {window} min"]),
+                                     chain, token, ctx))
+            elif kind == "whale_accumulation":
+                if net >= float(params.get("min_net_usd", 20_000)) and len({t.wallet for t in buys}) >= 2:
+                    out.append(Event(f"acc:{chain}:{token}:{bucket}", kind, _smart_text("🐋 <b>WHALE ACCUMULATION</b>", chain, token, symbol,
+                                     [f"net inflow {money(net)} in {window} min"]), chain, token, ctx))
+            elif kind == "whale_distribution":
+                if -net >= float(params.get("min_net_usd", 20_000)):
+                    out.append(Event(f"dist:{chain}:{token}:{bucket}", kind, _smart_text("🐋 <b>WHALE DISTRIBUTION</b>", chain, token, symbol,
+                                     [f"net outflow {money(-net)} in {window} min"]), chain, token, ctx))
+            else:
+                if chain not in clusters:
+                    clusters[chain] = await intel.cluster_map(session, chain)
+                by_cluster: dict[str, set[str]] = defaultdict(set)
+                for t in buys:
+                    if clusters[chain].get(t.wallet):
+                        by_cluster[clusters[chain][t.wallet]].add(t.wallet)
+                for key, members in by_cluster.items():
+                    if len(members) >= 2:
+                        out.append(Event(f"cluster:{key}:{token}:{bucket}", kind, _smart_text("🕸 <b>WALLET CLUSTER ACTIVITY</b>", chain, token, symbol,
+                                         [f"{len(members)} linked wallets (cluster {key[:6]}) bought within {window} min - not independent buyers"]),
+                                         chain, token, ctx))
+    elif kind == "lifecycle_change":
+        stages = set(params.get("stages") or [])
+        for e in (await session.scalars(select(TokenLifecycleEvent).where(TokenLifecycleEvent.at >= since).order_by(TokenLifecycleEvent.at))).all():
+            if e.previous_stage is None or (stages and e.stage not in stages):
+                continue                                   # the first recorded stage is not a change
+            text = _smart_text("🔄 <b>LIFECYCLE CHANGE</b>", e.chain, e.token_address, e.token_symbol,
+                               [f"{escape(e.previous_stage)} → <b>{escape(e.stage)}</b> ({escape(e.confidence)} confidence)"])
+            out.append(Event(f"life:{e.id}", kind, text, e.chain, e.token_address, await _hot_context(session, cache, e.chain, e.token_address)))
     return out[:MAX_EVENTS_PER_RULE]
+
+
+# ------------------------------------------------------------------ settings
+
+def passes_settings(settings: dict[str, Any], rule_kind: str, event: Event, params: dict[str, Any]) -> bool:
+    networks = set(params.get("chains") or []) | set()
+    if networks and event.chain not in networks:
+        return False
+    if settings.get("networks") and event.chain not in settings["networks"]:
+        return False
+    if settings.get("alert_types") and rule_kind not in settings["alert_types"]:
+        return False
+    for key, ctx_key in (("min_score", "score"), ("min_liquidity_usd", "liquidity_usd"), ("min_volume_usd", "volume_usd")):
+        if key in settings:
+            value = event.ctx.get(ctx_key)
+            if value is None or float(value) < settings[key]:
+                return False                                # unknown never passes a threshold
+    if "max_risk_score" in settings:
+        risk = event.ctx.get("risk_score")
+        if risk is None or float(risk) > settings["max_risk_score"]:
+            return False
+    return True
+
+
+# ------------------------------------------------------------------ dispatch
+
+def _error(exc: Exception | None) -> str:
+    return (f"{type(exc).__name__} while sending" if exc else "Telegram refused or could not deliver the message")[:300]
+
+
+async def _attempt(send: Send, bot_id: int, chat_id: int, text: str) -> tuple[bool, str | None]:
+    try:
+        return (True, None) if await send(bot_id, chat_id, text) else (False, _error(None))
+    except Exception as exc:  # one bad chat must not stop the others
+        LOGGER.warning("alert delivery failed: %s", type(exc).__name__)
+        return False, _error(exc)
+
+
+def _record_failure(row: AlertDelivery, error: str | None, now: datetime) -> None:
+    row.last_error = error
+    if row.attempts >= MAX_ATTEMPTS:
+        row.status, row.next_retry_at = "dead", None
+    else:
+        row.status = "failed"
+        row.next_retry_at = now + timedelta(minutes=RETRY_MINUTES[row.attempts - 1])
 
 
 async def dispatch(session: AsyncSession, send: Send, now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(UTC)
-    stats = {"sent": 0, "skipped": 0, "failed": 0}
+    stats = {"sent": 0, "skipped": 0, "failed": 0, "suppressed": 0, "retried": 0, "dead": 0}
+    budget = MAX_SENDS_PER_PASS
     rules = (await session.scalars(select(AlertRule).join(Bot, Bot.id == AlertRule.bot_id)
                                    .where(AlertRule.enabled.is_(True), Bot.enabled.is_(True)))).all()
+    rules.sort(key=lambda r: PRIORITY_RANK.get(r.priority, 1))
+    bots = {b.id: b for b in (await session.scalars(select(Bot))).all()}
     for rule in rules:
+        settings = (bots[rule.bot_id].settings or {})
+        if settings.get("alerts_paused"):
+            continue
         users = [u for u in await bot_service.list_users(session, rule.bot_id)
                  if u.chat_id is not None and not u.muted and bot_service.is_active(u, now)
                  and (rule.bot_user_id is None or u.id == rule.bot_user_id)]
         if not users:
             continue
-        events = await _events(session, rule)
-        for key, text in events:
+        params = rule.params or {}
+        icon = PRIORITY_ICON.get(rule.priority, "")
+        events = [e for e in await events_for(session, rule, now) if passes_settings(settings, rule.kind, e, params)]
+        for event in events:
             for user in users:
-                done = await session.scalar(select(AlertDelivery.id).where(
-                    AlertDelivery.rule_id == rule.id, AlertDelivery.bot_user_id == user.id, AlertDelivery.dedupe_key == key))
-                if done:
-                    stats["skipped"] += 1
+                row = await session.scalar(select(AlertDelivery).where(
+                    AlertDelivery.rule_id == rule.id, AlertDelivery.bot_user_id == user.id, AlertDelivery.dedupe_key == event.key))
+                if row is not None:
+                    if row.status == "failed" and row.next_retry_at and _aware(row.next_retry_at) <= now and budget > 0:
+                        budget -= 1
+                        ok, error = await _attempt(send, rule.bot_id, int(user.chat_id), row.text or event.text)
+                        row.attempts += 1
+                        if ok:
+                            row.status, row.next_retry_at, row.last_error = "sent", None, None
+                            stats["sent"] += 1
+                            stats["retried"] += 1
+                        else:
+                            _record_failure(row, error, now)
+                            stats["dead" if row.status == "dead" else "failed"] += 1
+                        await session.commit()
+                    else:
+                        stats["skipped"] += 1
                     continue
-                try:
-                    delivered = await send(rule.bot_id, int(user.chat_id), text)
-                except Exception as exc:  # one bad chat must not stop the others
-                    LOGGER.warning("alert rule %s delivery failed: %s", rule.id, type(exc).__name__)
-                    delivered = False
-                if not delivered:
-                    stats["failed"] += 1
-                    continue
-                session.add(AlertDelivery(rule_id=rule.id, bot_user_id=user.id, dedupe_key=key, sent_at=now))
+                if rule.cooldown_minutes and event.subject:
+                    recent = await session.scalar(select(AlertDelivery.id).where(
+                        AlertDelivery.rule_id == rule.id, AlertDelivery.bot_user_id == user.id, AlertDelivery.subject == event.subject,
+                        AlertDelivery.status == "sent", AlertDelivery.sent_at >= now - timedelta(minutes=rule.cooldown_minutes)))
+                    if recent:
+                        session.add(AlertDelivery(rule_id=rule.id, bot_user_id=user.id, dedupe_key=event.key, sent_at=now, status="suppressed",
+                                                  attempts=0, subject=event.subject, kind=event.kind, priority=rule.priority))
+                        await session.commit()
+                        stats["suppressed"] += 1
+                        continue
+                if budget <= 0:
+                    continue                                  # picked up on the next pass
+                budget -= 1
+                text = icon + event.text
+                ok, error = await _attempt(send, rule.bot_id, int(user.chat_id), text)
+                row = AlertDelivery(rule_id=rule.id, bot_user_id=user.id, dedupe_key=event.key, sent_at=now, attempts=1,
+                                    subject=event.subject, kind=event.kind, priority=rule.priority, text=text[:4000],
+                                    status="sent" if ok else "failed")
+                if not ok:
+                    _record_failure(row, error, now)
+                session.add(row)
                 await session.commit()
-                stats["sent"] += 1
+                stats["sent" if ok else "failed"] += 1
     return stats
