@@ -333,6 +333,7 @@ class EarlyEntry(Base):
     delay_seconds: Mapped[int | None]
     price_usd: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     usd_size: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    price_15m: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     price_1h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     price_6h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     price_24h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
@@ -409,9 +410,16 @@ class Signal(Base):
     independent_buyers: Mapped[int]
     entry_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     entry_price_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    price_15m: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     price_1h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     price_6h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     price_24h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    price_7d: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    liquidity_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 6))
+    market_cap_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 6))
+    risk_score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    wallets: Mapped[list | None] = mapped_column(JSON)
+    data_sources: Mapped[list | None] = mapped_column(JSON)
     max_price_after: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     min_price_after: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
     evaluated_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -530,6 +538,22 @@ class AuditLog(Base):
     ip: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[str | None] = mapped_column(String(300))
     __table_args__ = (Index("ix_audit_at", "at"),)
+
+
+class TokenLifecycleEvent(Base):
+    """A change of a token's lifecycle stage (the history of its path)."""
+
+    __tablename__ = "token_lifecycle_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    stage: Mapped[str] = mapped_column(String(30))
+    previous_stage: Mapped[str | None] = mapped_column(String(30))
+    confidence: Mapped[str] = mapped_column(String(10))
+    evidence: Mapped[list | None] = mapped_column(JSON)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (Index("ix_tle_token", "chain", "token_address", "at"),)
 
 
 class FeedSnapshot(Base):

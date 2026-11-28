@@ -136,5 +136,5 @@ def test_exit_uses_no_future_data():
     assert seen == poisoned and seen["label"] == "neutral"
 
 
-def test_horizons_constant_is_the_three_requested_ones():
-    assert HORIZONS == {"1h": 3600, "6h": 21600, "24h": 86400}
+def test_horizons_constant_is_the_requested_ones():
+    assert HORIZONS == {"15m": 900, "1h": 3600, "6h": 21600, "24h": 86400}

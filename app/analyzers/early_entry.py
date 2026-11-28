@@ -12,7 +12,8 @@ from __future__ import annotations
 import statistics
 from typing import Any
 
-HORIZONS = {"1h": 3600, "6h": 21_600, "24h": 86_400}
+HORIZONS = {"15m": 900, "1h": 3600, "6h": 21_600, "24h": 86_400}
+SIGNAL_HORIZONS = {"15m": 900, "1h": 3600, "6h": 21_600, "24h": 86_400, "7d": 604_800}
 EARLY_WINDOW_SECONDS = 24 * 3600
 MIN_ENTRIES_FOR_WALLET_SCORE = 3
 SHRINKAGE_PRIOR = 50.0
@@ -28,6 +29,7 @@ def is_early(token_created_at: float | None, first_buy_at: float, window: int = 
 
 def evaluate_outcome(
     entry_ts: float, entry_price: float, candles: list[dict[str, float]], now: float, resolution: int,
+    horizons: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """What the price did after the entry, using only information available at ``now``.
 
@@ -37,20 +39,22 @@ def evaluate_outcome(
       horizon has matured and the data reaches it;
     * ``max_price_after`` / ``min_price_after`` span the candles inside the first 24 hours.
     """
+    horizons = horizons or HORIZONS
+    last = max(horizons.values())
     usable = [c for c in candles if c["t"] >= entry_ts and c["t"] + resolution <= now]
     usable.sort(key=lambda c: c["t"])
     result: dict[str, Any] = {
-        "price_1h": None, "price_6h": None, "price_24h": None, "max_price_after": None, "min_price_after": None,
+        **{f"price_{h}": None for h in horizons}, "max_price_after": None, "min_price_after": None,
         "evaluated_through": None, "status": "pending", "candles_used": 0,
     }
     if not usable or entry_price <= 0:
         return result
-    within_day = [c for c in usable if c["t"] + resolution <= entry_ts + HORIZONS["24h"]]
+    within_day = [c for c in usable if c["t"] + resolution <= entry_ts + last]
     if within_day:
         result["max_price_after"] = max(c["h"] for c in within_day)
         result["min_price_after"] = min(c["l"] for c in within_day)
     matured = 0
-    for name, seconds in HORIZONS.items():
+    for name, seconds in horizons.items():
         horizon_end = entry_ts + seconds
         if horizon_end > now:
             continue  # not matured yet: never peek
@@ -61,7 +65,7 @@ def evaluate_outcome(
             matured += 1
     result["evaluated_through"] = usable[-1]["t"] + resolution
     result["candles_used"] = len(usable)
-    result["status"] = "complete" if matured == len(HORIZONS) else ("partial" if matured else "pending")
+    result["status"] = "complete" if matured == len(horizons) else ("partial" if matured else "pending")
     return result
 
 
