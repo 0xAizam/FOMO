@@ -288,6 +288,25 @@ async def recent_trades(
     return trades
 
 
+async def stock_predicate(session: AsyncSession, settings=None):
+    """``hidden(chain, symbol, address) -> bool``: True for tokenized stocks and anything in EXCLUDE_SYMBOLS.
+
+    The same rule the lists use (``recent_trades``), for code that reads the stored trades directly (signals, alert rules,
+    lifecycle recording), so a stock can never produce a signal or an alert just because it skipped the list filter."""
+    settings = settings or get_settings()
+    known: set[str] = set()
+    if settings.exclude_stocks:
+        stored, _ = await load_snapshot(session, STOCKS_KEY)
+        known = {str(a).lower() for a in (stored or [])}
+    extra = parse_symbols(settings.exclude_symbols)
+    active = settings.exclude_stocks or bool(extra)
+
+    def hidden(chain: str | None, symbol: str | None, address: str | None) -> bool:
+        return active and is_tokenized_stock(chain, symbol, None, address, known if settings.exclude_stocks else (), extra)
+
+    return hidden
+
+
 async def blocked_keys(session: AsyncSession) -> set[str]:
     """Cache keys ("chain:address") of tokens currently known to be unsafe."""
     stored, _ = await load_snapshot(session, SECURITY_KEY)
@@ -405,7 +424,15 @@ async def _hidden_clause(session: AsyncSession, settings: Settings):
         ))
     extra = parse_symbols(settings.exclude_symbols)
     if extra:
-        parts.append(func.upper(SmartMoneyTrade.token_symbol).in_(extra))
+        from app.services.stocks import split_excludes
+
+        symbols, pairs, addresses = split_excludes(extra)
+        if symbols:
+            parts.append(func.upper(SmartMoneyTrade.token_symbol).in_(symbols))
+        for chain, symbol in pairs:
+            parts.append(and_(SmartMoneyTrade.chain == chain, func.upper(SmartMoneyTrade.token_symbol) == symbol))
+        if addresses:
+            parts.append(func.lower(SmartMoneyTrade.token_address).in_(addresses))
     if settings.safety_filter:
         keys = sorted(await blocked_keys(session))
         # One "chain:address" key per row compared with IN lists. (A chain of hundreds of

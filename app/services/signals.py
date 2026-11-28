@@ -28,7 +28,7 @@ from app.services import intelligence as intel
 from app.services.charts import normalize_candles
 from app.services.early_entries import GIVE_UP_AFTER
 from app.services.safety import cache_key
-from app.services.smart_money import SECURITY_KEY, load_snapshot, trade_to_dict
+from app.services.smart_money import SECURITY_KEY, load_snapshot, stock_predicate, trade_to_dict
 from app.services.wallet_intel import _aware, _dec
 
 LOGGER = logging.getLogger(__name__)
@@ -87,6 +87,7 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
             SmartMoneyTrade.traded_at >= since, SmartMoneyTrade.side == "buy").distinct())).all()
     blocked, _ = await load_snapshot(session, SECURITY_KEY)
     blocked = blocked or {}
+    hidden = await stock_predicate(session, settings)
     floor = LEVELS.index(settings.signal_min_level)
     created = skipped_risky = 0
     for chain, token in tokens:
@@ -98,6 +99,8 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
             continue
         data = await intel.token_consensus(session, chain, token, 24, now)
         c = data["consensus"]
+        if hidden(chain, data.get("symbol"), token):
+            continue
         if not c or LEVELS.index(c["level"]) < floor or c["independent_buyers"] < settings.signal_min_independent:
             continue
         _, trades = await intel.token_trades(session, chain, token)

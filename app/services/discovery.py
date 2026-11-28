@@ -295,6 +295,47 @@ async def resolve_unnamed_tickers(
     return found
 
 
+CHECKED_DEX_KEY = "stock_checked_dex"
+RECHECK_SECONDS = 6 * 3600
+
+
+async def resolve_unnamed_by_dexscreener(
+    session: AsyncSession, public: PublicMarkets | None, pool: dict[tuple[str, str], dict[str, Any]],
+    known: set[str], max_lookups: int = 25,
+) -> set[str]:
+    """Find the real NAME of nameless candidates (smart-money trades only carry a ticker) and report tokenized stocks.
+
+    Any ticker can be a stock ("ANT" = Anthropic), so this does not depend on a list of known tickers: every nameless
+    candidate is looked up once (DexScreener, free), smart-money tokens first, and re-checked after 6 hours."""
+    if public is None:
+        return set()
+    import time
+
+    stored, _ = await load_snapshot(session, CHECKED_DEX_KEY)
+    checked: dict[str, float] = dict(stored or {}) if isinstance(stored, dict) else {}
+    now = time.time()
+    todo = [c for c in pool.values() if not c.get("name") and c["address"].lower() not in known
+            and now - checked.get(c["address"].lower(), 0) > RECHECK_SECONDS]
+    todo.sort(key=lambda c: 0 if c.get("smart_money") else 1)
+    found: set[str] = set()
+    for candidate in todo[:max_lookups]:
+        address = candidate["address"].lower()
+        try:
+            info = await public.find_token(candidate["address"])
+        except Exception:  # a failed lookup is retried next cycle
+            continue
+        checked[address] = now
+        name = info.get("name") if info else None
+        if name:
+            candidate["name"] = name
+            if name_is_stock(name):
+                found.add(address)
+    if todo:
+        checked = {k: v for k, v in checked.items() if now - v < 7 * 86400}
+        await save_snapshot(session, CHECKED_DEX_KEY, checked)
+    return found
+
+
 async def refresh_discovery(
     session: AsyncSession, settings: Settings, client: GmgnClient | None,
     public: PublicMarkets | None, alert_service: AlertService | None = None,
@@ -314,6 +355,7 @@ async def refresh_discovery(
         if settings.exclude_stocks:
             learned = learn_stock_addresses(pool.values())
             learned |= await resolve_unnamed_tickers(session, client, pool, known)
+            learned |= await resolve_unnamed_by_dexscreener(session, public, pool, known)
             if learned - known:
                 known |= learned
                 await save_snapshot(session, STOCKS_KEY, sorted(known))

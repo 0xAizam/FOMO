@@ -39,7 +39,7 @@ from app.services import bots as bot_service
 from app.services import early_entries as ee
 from app.services import intelligence as intel
 from app.services import signals as signal_service
-from app.services.smart_money import load_snapshot
+from app.services.smart_money import load_snapshot, stock_predicate
 from app.telegram.formatter import (
     escape,
     format_early_entry_alert,
@@ -215,6 +215,18 @@ def _record_failure(row: AlertDelivery, error: str | None, now: datetime) -> Non
         row.next_retry_at = now + timedelta(minutes=RETRY_MINUTES[row.attempts - 1])
 
 
+async def _drop_stocks(session: AsyncSession, events: list[Event]) -> list[Event]:
+    """Tokenized stocks (and EXCLUDE_SYMBOLS) never produce an alert, whatever the rule kind."""
+    tokens = {e.token for e in events if e.token}
+    if not tokens:
+        return events
+    hidden = await stock_predicate(session)
+    symbols = {(c, t.lower()): s for c, t, s in (await session.execute(
+        select(SmartMoneyTrade.chain, SmartMoneyTrade.token_address, SmartMoneyTrade.token_symbol)
+        .where(SmartMoneyTrade.token_address.in_(tokens), SmartMoneyTrade.token_symbol.is_not(None)).distinct())).all()}
+    return [e for e in events if not (e.token and hidden(e.chain, symbols.get((e.chain, e.token.lower())), e.token))]
+
+
 async def dispatch(session: AsyncSession, send: Send, now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(UTC)
     stats = {"sent": 0, "skipped": 0, "failed": 0, "suppressed": 0, "retried": 0, "dead": 0}
@@ -235,6 +247,7 @@ async def dispatch(session: AsyncSession, send: Send, now: datetime | None = Non
         params = rule.params or {}
         icon = PRIORITY_ICON.get(rule.priority, "")
         events = [e for e in await events_for(session, rule, now) if passes_settings(settings, rule.kind, e, params)]
+        events = await _drop_stocks(session, events)
         for event in events:
             for user in users:
                 row = await session.scalar(select(AlertDelivery).where(

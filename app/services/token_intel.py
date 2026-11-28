@@ -21,7 +21,7 @@ from app.services import early_entries as ee
 from app.services import intelligence as intel
 from app.services import signals as signal_service
 from app.services.safety import cache_key
-from app.services.smart_money import SECURITY_KEY, load_snapshot
+from app.services.smart_money import SECURITY_KEY, load_snapshot, stock_predicate
 
 LOGGER = logging.getLogger(__name__)
 RECORD_LIMIT = 200
@@ -40,13 +40,16 @@ async def record_lifecycle(session: AsyncSession, now: datetime | None = None, l
     safety gate blocked are recorded as ``high_risk``."""
     now = now or datetime.now(UTC)
     tokens = (await session.execute(
-        select(SmartMoneyTrade.chain, SmartMoneyTrade.token_address, func.max(SmartMoneyTrade.traded_at))
+        select(SmartMoneyTrade.chain, SmartMoneyTrade.token_address, func.max(SmartMoneyTrade.traded_at), func.max(SmartMoneyTrade.token_symbol))
         .where(SmartMoneyTrade.traded_at >= now - timedelta(hours=24)).group_by(SmartMoneyTrade.chain, SmartMoneyTrade.token_address)
         .order_by(func.max(SmartMoneyTrade.traded_at).desc()).limit(limit))).all()
     blocked, _ = await load_snapshot(session, SECURITY_KEY)
     blocked = blocked or {}
     recorded = checked = 0
-    for chain, token, _ in tokens:
+    hidden = await stock_predicate(session)
+    for chain, token, _, listed_symbol in tokens:
+        if hidden(chain, listed_symbol, token):
+            continue
         checked += 1
         data = await intel.token_lifecycle(session, chain, token, now=now)
         risk_level = "critical" if (blocked.get(cache_key(chain, token)) or {}).get("status") == "blocked" else None
