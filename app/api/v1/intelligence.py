@@ -11,6 +11,7 @@ from app.config.settings import get_settings
 from app.database.models import WalletCluster, WalletClusterMember
 from app.database.session import get_session
 from app.services import intelligence as intel
+from app.services import token_intel
 from app.services import wallet_intel as wi
 
 router = APIRouter(prefix="/api/v1", dependencies=[Access], tags=["intelligence"])
@@ -135,3 +136,48 @@ async def wallet_cluster(
 @router.post("/clusters/refresh", summary="Rebuild the clusters now (the worker also does this periodically)")
 async def refresh_clusters(session: AsyncSession = Depends(get_session)):
     return ok(await intel.refresh_clusters(session))
+
+
+# ------------------------------------------------------------------ token intelligence
+
+@router.get("/tokens/{address}/lifecycle/history", summary="Stored lifecycle stage changes of a token")
+async def lifecycle_history(address: str, chain: str | None = Query(None, pattern=CHAIN_PATTERN), limit: int = Query(100, ge=1, le=500),
+                            session: AsyncSession = Depends(get_session)):
+    return ok(wi._json_safe(await token_intel.lifecycle_history(session, chain, address, limit)),
+              source="token_lifecycle_events (recorded by the worker for tokens with smart-money activity)")
+
+
+@router.get("/tokens/{address}/intelligence", summary="The full token page: info, risk checks, smart money, lifecycle, signals")
+async def token_intelligence(
+    address: str, chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    live: bool = Query(False, description="also read GMGN info / security / holders (costs provider requests)"),
+    session: AsyncSession = Depends(get_session),
+):
+    report = await _inspect(address, chain) if live else None
+    try:
+        profile = await token_intel.token_profile(session, None if chain == "auto" else chain, address, report)
+    except ValueError as exc:
+        raise ApiError(422, "ambiguous_chain", str(exc)) from exc
+    if not live and profile["chain"] is None:
+        raise ApiError(404, "not_found", "No stored data for this token. Try live=true.")
+    return ok(wi._json_safe(profile), source="gmgn (when live) + stored smart-money, signals and lifecycle data")
+
+
+@router.get("/compare/tokens", summary="Compare up to 6 tokens side by side")
+async def compare_tokens(
+    items: str = Query(..., description="comma-separated chain:address pairs, e.g. sol:Mint...,bsc:0x...", max_length=800),
+    live: bool = False, session: AsyncSession = Depends(get_session),
+):
+    pairs = []
+    for raw in [i.strip() for i in items.split(",") if i.strip()]:
+        chain, _, address = raw.partition(":")
+        if not address:
+            chain, address = "", raw
+        pairs.append((chain or None, address))
+    if not 1 <= len(pairs) <= 6:
+        raise ApiError(422, "validation_error", "Give between 1 and 6 tokens.")
+    reports = {}
+    if live:
+        for chain, address in pairs:
+            reports[address] = await _inspect(address, chain)
+    return ok(wi._json_safe(await token_intel.compare(session, pairs, reports)), source="stored data" + (" + live GMGN" if live else ""))

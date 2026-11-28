@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.analyzers.clusters import build_clusters
 from app.analyzers.consensus import compute_consensus, wallet_weight
 from app.analyzers.lifecycle import classify_lifecycle
+from app.analyzers.risk_checks import build_checks
+from app.analyzers.risk_checks import summarize as summarize_checks
 from app.analyzers.risk_engine import assess
 from app.database.models import (
     SmartMoneyTrade,
@@ -216,6 +218,7 @@ async def token_risk_engine(
               "change_1h_pct": (report.get("change") or {}).get("1h")}
     out = assess(gate=report.get("gate"), security=report.get("security") or {}, market=market,
                  holders=report.get("holders"), smart=smart)
+    checks = build_checks(report, smart, now)
     out.update({"chain": chain, "token_address": address, "symbol": report.get("symbol"),
-                "smart_money_window_hours": 168})
+                "smart_money_window_hours": 168, "checks": checks, "check_summary": summarize_checks(checks)})
     return out

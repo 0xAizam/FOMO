@@ -29,7 +29,7 @@ def is_early(token_created_at: float | None, first_buy_at: float, window: int = 
 
 def evaluate_outcome(
     entry_ts: float, entry_price: float, candles: list[dict[str, float]], now: float, resolution: int,
-    horizons: dict[str, int] | None = None,
+    horizons: dict[str, int] | None = None, peak_window: int | None = None,
 ) -> dict[str, Any]:
     """What the price did after the entry, using only information available at ``now``.
 
@@ -49,7 +49,7 @@ def evaluate_outcome(
     }
     if not usable or entry_price <= 0:
         return result
-    within_day = [c for c in usable if c["t"] + resolution <= entry_ts + last]
+    within_day = [c for c in usable if c["t"] + resolution <= entry_ts + (peak_window or last)]
     if within_day:
         result["max_price_after"] = max(c["h"] for c in within_day)
         result["min_price_after"] = min(c["l"] for c in within_day)

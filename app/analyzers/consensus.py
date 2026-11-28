@@ -143,7 +143,7 @@ def compute_consensus(
         "weighted_votes": round(weighted, 3), "agreement": None if agreement is None else round(agreement, 4),
         "buy_usd": round(buy_usd, 2), "sell_usd": round(sell_usd, 2),
         "net_pressure": None if pressure is None else round(pressure, 4),
-        "exited_wallets": sorted(exits), "unrated_wallets": unrated,
+        "exited_wallets": sorted(exits), "unrated_wallets": unrated, "buyer_list": sorted(net_buyers),
         "clustered_wallets": sorted(w for w in net_buyers if cluster_of.get(w)),
         "first_buy_at": buy_times[0] if buy_times else None, "last_buy_at": buy_times[-1] if buy_times else None,
         "reasons": reasons, "caveats": caveats,

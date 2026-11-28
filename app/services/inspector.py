@@ -183,6 +183,7 @@ def analyze_holders(holders: list[dict[str, Any]]) -> dict[str, Any]:
         "insider_pct": round(share(lambda n: "insider" in n["roles"]), 4),
         "dev_pct": round(share(lambda n: "dev" in n["roles"]), 4),
         "fresh_pct": round(share(lambda n: "fresh" in n["roles"]), 4),
+        "wash_trader_wallets": sum(1 for n in people if "wash_trader" in n["roles"]),
         "smart_money_wallets": sum(1 for n in people if "smart_money" in n["roles"]),
         "kol_wallets": sum(1 for n in people if "kol" in n["roles"]),
         "largest_cluster_pct": clusters[0]["pct"] if clusters else 0.0,
@@ -357,6 +358,9 @@ async def inspect_token(
         "market_cap_usd": unit_price * supply if unit_price and supply else _num(info.get("market_cap")),
         "liquidity_usd": _num(info.get("liquidity")),
         "volume_24h_usd": _num(price.get("volume_24h")),
+        "fdv_usd": (unit_price * _num(info.get("total_supply"))) if unit_price and _num(info.get("total_supply")) else None,
+        "activity_24h": {"buys": _num(price.get("buys_24h")), "sells": _num(price.get("sells_24h")),
+                         "buy_volume_usd": _num(price.get("buy_volume_24h")), "sell_volume_usd": _num(price.get("sell_volume_24h"))},
         "change": {k: None for k in ("5m", "1h")},
         "holder_count": info.get("holder_count") or stat.get("holder_count"),
         "stats": {
@@ -370,7 +374,8 @@ async def inspect_token(
         "security": {
             k: fields.get(k) for k in (
                 "honeypot", "is_honeypot", "buy_tax", "sell_tax", "renounced_mint",
-                "renounced_freeze_account", "is_blacklist", "can_not_sell") if fields.get(k) is not None
+                "renounced_freeze_account", "is_blacklist", "can_not_sell", "open_source", "owner_renounced",
+                "burn_status", "creator_token_status", "rug_ratio", "is_wash_trading") if fields.get(k) is not None
         },
         "gate": {"status": gate.status, "reasons": gate.reasons},
         "holders": analysis,

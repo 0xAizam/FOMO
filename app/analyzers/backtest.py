@@ -27,7 +27,8 @@ from typing import Any
 
 from app.analyzers.consensus import LEVELS, compute_consensus
 
-HORIZONS = {"1h": 3600, "6h": 21_600, "24h": 86_400}
+HORIZONS = {"15m": 900, "1h": 3600, "6h": 21_600, "24h": 86_400, "7d": 604_800}
+PEAK_WINDOW = 86_400  # peak / worst drop are measured over the first 24 hours after the entry
 SCORE_BUCKETS = ((0, 40), (40, 60), (60, 80), (80, 101))
 
 
@@ -58,7 +59,7 @@ def price_outcome(
         hit = _first_at_or_after(usable, times, entry_ts + seconds, max(900.0, 0.25 * seconds))
         if hit is not None:
             out[f"price_{name}"] = hit[1]
-    after = [p[1] for p in usable if entry_ts < p[0] <= min(entry_ts + HORIZONS["24h"], end_ts)]
+    after = [p[1] for p in usable if entry_ts < p[0] <= min(entry_ts + PEAK_WINDOW, end_ts)]
     if after:
         out["max_price_after"], out["min_price_after"] = max(after), min(after)
     return out
@@ -133,6 +134,7 @@ def _stats(rows: list[dict[str, Any]], horizon: str) -> dict[str, Any]:
         "signals": n_all, "evaluated": len(values), "nodata": n_all - len(values),
         "nodata_share": round((n_all - len(values)) / n_all, 4) if n_all else None,
         "win_rate": round(wins / len(values), 4) if values else None,
+        "false_positive_rate": round((len(values) - wins) / len(values), 4) if values else None,  # net return <= 0 at this horizon
         "win_rate_floor": round(wins / n_all, 4) if n_all else None,  # survivorship bound: missing data counted as losses
         "mean_return": round(statistics.fmean(values), 4) if values else None,
         "median_return": round(statistics.median(values), 4) if values else None,
@@ -158,9 +160,17 @@ def summarize(signals: list[dict[str, Any]], baseline: list[dict[str, Any]]) -> 
         subset = [s for s in signals if lo <= s["score"] < hi]
         if subset:
             buckets[f"{lo}-{min(hi, 100)}"] = {h: _stats(subset, h) for h in ("1h", "24h")}
+    def grouped(key, default):
+        groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for s in signals:
+            groups[str(s.get(key) or default)].append(s)
+        return {name: {h: _stats(rows, h) for h in ("1h", "24h")} for name, rows in groups.items()}
+
     dd = [s["max_drawdown"] for s in signals if s.get("max_drawdown") is not None]
+    rugs = [d for d in dd if d <= -0.8]
     return {
         "by_horizon": by_horizon, "baseline": base, "lift_vs_baseline": lift, "by_level": dict(by_level),
-        "by_score_bucket": buckets,
+        "by_score_bucket": buckets, "by_chain": grouped("chain", "unknown"), "by_signal_type": grouped("kind", "consensus"),
         "median_max_drawdown": round(statistics.median(dd), 4) if dd else None,
+        "rug_like_share": round(len(rugs) / len(dd), 4) if dd else None,  # signals that fell >= 80 % from the entry within 24h
     }

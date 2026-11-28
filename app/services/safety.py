@@ -65,6 +65,8 @@ def normalize_security(raw: dict[str, Any]) -> dict[str, Any]:
         "renounced_freeze_account": raw.get("renounced_freeze_account"),
         "top10_holder_rate": raw.get("top_10_holder_rate"),
         "rug_ratio": raw.get("rug_ratio"), "is_wash_trading": raw.get("is_wash_trading"),
+        "open_source": raw.get("open_source"), "owner_renounced": raw.get("owner_renounced"),
+        "burn_status": raw.get("burn_status"), "creator_token_status": raw.get("creator_token_status"),
     }
     return {k: v for k, v in mapping.items() if v is not None}
 

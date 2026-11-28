@@ -124,17 +124,17 @@ def test_very_popular_tokens_are_not_evidence():
 # ---------------------------------------------------------------- lifecycle
 
 def test_lifecycle_stages():
-    assert classify_lifecycle(age_hours=0.3)["stage"] == "launch"
+    assert classify_lifecycle(age_hours=0.3)["stage"] == "newly_launched"
     early = classify_lifecycle(age_hours=5, price_now=1, peak_price=1.1, smart_buyers=3, smart_net_flow_usd=2000, liquidity_usd=50_000)
-    assert early["stage"] == "early_accumulation"
+    assert early["stage"] == "early_discovery"
     dist = classify_lifecycle(age_hours=100, price_now=0.95, peak_price=1, smart_buyers=1, smart_sellers=3, smart_exits=2,
                               smart_net_flow_usd=-5000, liquidity_usd=90_000)
     assert dist["stage"] == "distribution"
-    assert classify_lifecycle(age_hours=100, price_now=0.4, peak_price=1, liquidity_usd=50_000)["stage"] == "decline"
-    assert classify_lifecycle(age_hours=100, price_now=0.05, peak_price=1)["stage"] == "dead"
-    assert classify_lifecycle(age_hours=100, price_now=1, peak_price=1, liquidity_usd=300)["stage"] == "dead"
+    assert classify_lifecycle(age_hours=100, price_now=0.4, peak_price=1, liquidity_usd=50_000)["stage"] == "declining"
+    assert classify_lifecycle(age_hours=100, price_now=0.05, peak_price=1)["stage"] == "inactive"
+    assert classify_lifecycle(age_hours=100, price_now=1, peak_price=1, liquidity_usd=300)["stage"] == "inactive"
     boom = classify_lifecycle(age_hours=100, price_now=1, peak_price=1.05, change_24h_pct=60, smart_net_flow_usd=100, liquidity_usd=50_000)
-    assert boom["stage"] == "expansion"
+    assert boom["stage"] == "momentum"
     flat = classify_lifecycle(age_hours=100, price_now=0.8, peak_price=1, change_24h_pct=2, liquidity_usd=50_000)
     assert flat["stage"] == "consolidation"
 

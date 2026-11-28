@@ -21,7 +21,7 @@ Evidence-based groups, rebuilt every 2 hours by the worker (tables `wallet_clust
 Clusters are hints, not proof of ownership.
 
 ## Token lifecycle (`/tokens/{address}/lifecycle`)
-Stages: `launch`, `early_accumulation`, `expansion`, `distribution`, `consolidation`, `decline`, `dead`, `unknown`.
+Stages: `newly_launched`, `early_discovery`, `accumulation`, `momentum`, `distribution`, `declining`, `inactive`, `high_risk` (plus the neutral extra `consolidation`, or `unknown`). Every stage change is stored (`token_lifecycle_events`).
 Rules run in order and the evidence is returned. Without `live=true` the price/peak come from stored smart-money trade prices
 (**not** the full chart) and liquidity/volume are missing; missing inputs lower confidence. `live=true` adds GMGN token info.
 

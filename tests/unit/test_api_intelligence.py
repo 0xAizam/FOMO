@@ -84,7 +84,7 @@ def test_lifecycle_from_stored_data_and_live_enrichment(env, monkeypatch):
     seed_trades(env, rows)
     seed(env, [TokenMeta(chain="sol", address=TOK, created_at=NOW - timedelta(hours=3))])
     data = env.client().get(f"/api/v1/tokens/{TOK}/lifecycle").json()["data"]
-    assert data["chain"] == "sol" and data["stage"] in ("early_accumulation", "distribution", "consolidation")
+    assert data["chain"] == "sol" and data["stage"] in ("early_discovery", "distribution", "consolidation", "accumulation")
     assert "liquidity_usd" in data["missing_inputs"] and data["live"] is False
     assert env.client().get("/api/v1/tokens/" + "Nope" * 9 + "/lifecycle").json()["error"]["code"] == "not_found"
 
@@ -94,7 +94,7 @@ def test_lifecycle_from_stored_data_and_live_enrichment(env, monkeypatch):
 
     monkeypatch.setattr("app.api.v1.intelligence._inspect", fake_inspect)
     live = env.client().get(f"/api/v1/tokens/{TOK}/lifecycle?live=true").json()["data"]
-    assert live["stage"] == "dead" and live["live"] is True  # liquidity under $1k
+    assert live["stage"] == "inactive" and live["live"] is True  # liquidity under $1k
 
 
 def test_risk_engine_combines_live_report_with_stored_smart_money(env, monkeypatch):

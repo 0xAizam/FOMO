@@ -20,25 +20,64 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analyzers.backtest import evaluate_points, replay, summarize
 from app.analyzers.consensus import LEVELS, wallet_weight
-from app.analyzers.early_entry import evaluate_outcome
+from app.analyzers.early_entry import SIGNAL_HORIZONS, evaluate_outcome
 from app.config.settings import Settings
 from app.database.models import Signal, SmartMoneyTrade, WalletPerformance, WalletTrade
 from app.providers.gmgn import GmgnClient, GmgnProviderError
 from app.services import intelligence as intel
 from app.services.charts import normalize_candles
-from app.services.early_entries import GIVE_UP_AFTER, _plan, apply_outcome
+from app.services.early_entries import GIVE_UP_AFTER
 from app.services.safety import cache_key
 from app.services.smart_money import SECURITY_KEY, load_snapshot, trade_to_dict
 from app.services.wallet_intel import _aware, _dec
 
 LOGGER = logging.getLogger(__name__)
 MAX_ENTRY_PRICE_AGE = timedelta(minutes=60)
+CLOSE_AFTER = timedelta(days=8)  # a signal still partial after the 7d horizon + slack is closed; unreachable horizons stay empty
+HOT_KEY = "hot_tokens"
+
+
+def _signal_plan(first: datetime, now: datetime) -> tuple[str, int, int]:
+    """(resolution, seconds, window end) for the candles needed up to the 7-day horizon."""
+    horizon = min(now.timestamp(), first.timestamp() + SIGNAL_HORIZONS["7d"])
+    span = horizon - first.timestamp()
+    name, seconds = ("5m", 300) if span <= 6 * 3600 else ("15m", 900) if span <= 3 * 86400 else ("1h", 3600)
+    return name, seconds, int(horizon)
+
+
+def apply_signal_outcome(s: Signal, outcome: dict[str, Any], now: datetime) -> None:
+    for name in SIGNAL_HORIZONS:
+        value = outcome.get(f"price_{name}")
+        if value is not None:
+            setattr(s, f"price_{name}", _dec(value))
+    for key in ("max_price_after", "min_price_after"):
+        if outcome.get(key) is not None:
+            setattr(s, key, _dec(outcome[key]))
+    if outcome.get("evaluated_through"):
+        s.evaluated_through = datetime.fromtimestamp(outcome["evaluated_through"], UTC)
+    if outcome["status"] != "pending":
+        s.status = outcome["status"]
+    if s.status == "partial" and now - _aware(s.detected_at) > CLOSE_AFTER:
+        s.status = "complete"
+    s.updated_at = now
+
+
+async def _hot_row(session: AsyncSession, chain: str, token: str) -> dict[str, Any] | None:
+    rows, at = await load_snapshot(session, HOT_KEY)
+    for row in rows or []:
+        if row.get("chain") == chain and str(row.get("address", "")).lower() == token.lower():
+            return {**row, "_snapshot_at": at}
+    return None
 
 
 # ------------------------------------------------------------------ live signals
 
-async def scan(session: AsyncSession, settings: Settings, now: datetime | None = None) -> dict[str, int]:
-    """Create signals for tokens whose current consensus reaches the configured level."""
+async def scan(session: AsyncSession, settings: Settings, now: datetime | None = None,
+               client: GmgnClient | None = None) -> dict[str, int]:
+    """Create signals for tokens whose current consensus reaches the configured level.
+
+    With a GMGN ``client`` each NEW signal also stores the liquidity, market cap and risk score read at that moment
+    (a few requests per signal, cached); a token the risk engine rates critical gets no signal."""
     if not settings.signals_enabled:
         return {"candidates": 0, "created": 0}
     now = now or datetime.now(UTC)
@@ -49,7 +88,7 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
     blocked, _ = await load_snapshot(session, SECURITY_KEY)
     blocked = blocked or {}
     floor = LEVELS.index(settings.signal_min_level)
-    created = 0
+    created = skipped_risky = 0
     for chain, token in tokens:
         if (blocked.get(cache_key(chain, token)) or {}).get("status") == "blocked":
             continue
@@ -65,19 +104,44 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
         priced = [t for t in trades if t.get("price_usd") and t["traded_at"] <= now]
         latest = max(priced, key=lambda t: t["traded_at"], default=None)
         entry = latest if latest and now - latest["traded_at"] <= MAX_ENTRY_PRICE_AGE else None
+        liquidity = mcap = risk_score = None
+        sources = ["stored smart-money trades"]
+        risk_note = None
+        if client is not None:
+            try:
+                from app.services.inspector import inspect_token
+
+                report = await inspect_token(client, settings, token, chain)
+                engine = await intel.token_risk_engine(session, report, now)
+                liquidity, mcap, risk_score = report.get("liquidity_usd"), report.get("market_cap_usd"), engine["overall"]
+                sources += ["gmgn token info", "gmgn token security", "gmgn token holders"]
+                if engine["level"] == "critical":
+                    skipped_risky += 1
+                    continue
+            except Exception as exc:  # the signal is still valid without the live context; say so
+                risk_note = f"live context unavailable ({type(exc).__name__})"
+        if liquidity is None:
+            hot = await _hot_row(session, chain, token)
+            if hot:
+                liquidity, mcap = hot.get("liquidity_usd"), hot.get("market_cap_usd")
+                sources.append("hot-token snapshot")
         session.add(Signal(
             signal_key=f"consensus:{chain}:{token}:{int(now.timestamp())}", kind="consensus", chain=chain,
             token_address=token, token_symbol=data.get("symbol"), detected_at=now, level=c["level"],
             score=_dec(c["score"]), independent_buyers=c["independent_buyers"],
             entry_price=_dec(entry["price_usd"]) if entry else None, entry_price_at=entry["traded_at"] if entry else None,
             status="pending" if entry else "nodata",
-            payload={"reasons": c["reasons"], "caveats": c["caveats"], "buy_usd": c["buy_usd"], "sell_usd": c["sell_usd"],
+            liquidity_usd=_dec(liquidity) if liquidity is not None else None,
+            market_cap_usd=_dec(mcap) if mcap is not None else None,
+            risk_score=_dec(risk_score) if risk_score is not None else None,
+            wallets=c.get("buyer_list", [])[:50], data_sources=sources,
+            payload={"risk_note": risk_note, "reasons": c["reasons"], "caveats": c["caveats"], "buy_usd": c["buy_usd"], "sell_usd": c["sell_usd"],
                      "weighted_votes": c["weighted_votes"], "unrated_wallets": len(c["unrated_wallets"]),
                      "window_hours": 24, "entry_price_source": "last stored smart-money trade price" if entry else None},
         ))
         created += 1
     await session.commit()
-    return {"candidates": len(tokens), "created": created}
+    return {"candidates": len(tokens), "created": created, "skipped_risky": skipped_risky}
 
 
 async def evaluate_pending(session: AsyncSession, client: GmgnClient, settings: Settings, budget: int,
@@ -100,7 +164,7 @@ async def evaluate_pending(session: AsyncSession, client: GmgnClient, settings: 
         if chain not in settings.gmgn_chain_list:
             continue
         first = min(_aware(s.detected_at) for s in signals)
-        name, seconds, until = _plan(first, now)
+        name, seconds, until = _signal_plan(first, now)
         requests += 1
         try:
             candles = normalize_candles(await client.market_kline(chain, token, name, since=int(first.timestamp()), until=until))
@@ -109,8 +173,9 @@ async def evaluate_pending(session: AsyncSession, client: GmgnClient, settings: 
                 break
             continue
         for s in signals:
-            outcome = evaluate_outcome(_aware(s.detected_at).timestamp(), float(s.entry_price), candles, now.timestamp(), seconds)
-            apply_outcome(s, outcome, now)  # same columns as early entries
+            outcome = evaluate_outcome(_aware(s.detected_at).timestamp(), float(s.entry_price), candles, now.timestamp(), seconds,
+                                       horizons=SIGNAL_HORIZONS, peak_window=86_400)
+            apply_signal_outcome(s, outcome, now)
             updated += 1
     await session.commit()
     return {"requests": requests, "updated": updated}
@@ -127,10 +192,17 @@ def signal_dict(s: Signal, cost_pct: float = 3.0) -> dict[str, Any]:
         "detected_at": _aware(s.detected_at), "level": s.level, "score": float(s.score),
         "independent_buyers": s.independent_buyers, "status": s.status, "entry_price": entry,
         "entry_price_at": _aware(s.entry_price_at) if s.entry_price_at else None,
+        "price_15m": float(s.price_15m) if s.price_15m is not None else None,
         "price_1h": float(s.price_1h) if s.price_1h is not None else None,
         "price_6h": float(s.price_6h) if s.price_6h is not None else None,
         "price_24h": float(s.price_24h) if s.price_24h is not None else None,
-        "return_1h": ret(s.price_1h), "return_6h": ret(s.price_6h), "return_24h": ret(s.price_24h),
+        "price_7d": float(s.price_7d) if s.price_7d is not None else None,
+        "return_15m": ret(s.price_15m), "return_1h": ret(s.price_1h), "return_6h": ret(s.price_6h),
+        "return_24h": ret(s.price_24h), "return_7d": ret(s.price_7d),
+        "liquidity_usd": float(s.liquidity_usd) if s.liquidity_usd is not None else None,
+        "market_cap_usd": float(s.market_cap_usd) if s.market_cap_usd is not None else None,
+        "risk_score": float(s.risk_score) if s.risk_score is not None else None,
+        "wallets": s.wallets or [], "data_sources": s.data_sources or [], "signal_type": s.kind,
         "max_gain": round(float(s.max_price_after) / entry - 1, 4) if s.max_price_after is not None and entry else None,
         "max_drawdown": round(float(s.min_price_after) / entry - 1, 4) if s.min_price_after is not None and entry else None,
         "evaluated_through": _aware(s.evaluated_through) if s.evaluated_through else None,
@@ -146,7 +218,7 @@ async def accuracy(session: AsyncSession, since: datetime | None = None, cost_pc
     rows = [signal_dict(s, cost_pct) for s in (await session.scalars(query)).all()]
     from app.analyzers.backtest import summarize as _summ
 
-    rows_for_stats = [{**r, "ret_1h": r["return_1h"], "ret_6h": r["return_6h"], "ret_24h": r["return_24h"]} for r in rows]
+    rows_for_stats = [{**r, **{f"ret_{h}": r[f"return_{h}"] for h in ("15m", "1h", "6h", "24h", "7d")}} for r in rows]
     stats = _summ(rows_for_stats, [])
     stats.pop("baseline", None)
     stats.pop("lift_vs_baseline", None)

@@ -91,6 +91,7 @@ async def run() -> None:
     last_performance = 0.0
     last_clusters = 0.0
     last_signal_scan = 0.0
+    last_lifecycle = 0.0
     last_signal_eval = 0.0
     scanner = SignalScanner()
     wallet_sync = WalletSync()
@@ -191,11 +192,21 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("wallet intelligence pass failed; skipping this window")
                         last_wallets = time.monotonic()
+                    if time.monotonic() - last_lifecycle >= 600:
+                        try:
+                            from app.services import token_intel as _token_intel
+
+                            rec = await _token_intel.record_lifecycle(session)
+                            if rec["recorded"]:
+                                LOGGER.info("Token lifecycle: %s stage changes recorded (%s tokens checked)", rec["recorded"], rec["checked"])
+                        except Exception:
+                            LOGGER.exception("lifecycle recording failed; skipping this window")
+                        last_lifecycle = time.monotonic()
                     if settings.signals_enabled and time.monotonic() - last_signal_scan >= 60:
                         try:
                             from app.services import signals as _signals
 
-                            found = await _signals.scan(session, settings)
+                            found = await _signals.scan(session, settings, client=gmgn_client)
                             if found["created"]:
                                 LOGGER.info("Consensus signals: %s new of %s candidate tokens", found["created"], found["candidates"])
                         except Exception:
