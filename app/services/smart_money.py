@@ -343,9 +343,10 @@ async def refresh_smart_money(
         added += await ingest_trades(session, batch)
         await session.commit()
 
-    cutoff = datetime.now(UTC) - timedelta(hours=settings.smart_money_retention_hours)
-    await session.execute(delete(SmartMoneyTrade).where(SmartMoneyTrade.traded_at < cutoff))
-    await session.commit()
+    if settings.smart_money_retention_hours > 0:  # 0 (default) keeps the full history
+        cutoff = datetime.now(UTC) - timedelta(hours=settings.smart_money_retention_hours)
+        await session.execute(delete(SmartMoneyTrade).where(SmartMoneyTrade.traded_at < cutoff))
+        await session.commit()
 
     trades = await recent_trades(session, settings.smart_money_window_minutes)
     tokens = aggregate_tokens(
@@ -385,3 +386,68 @@ async def refresh_smart_money(
     if alert_service is not None:
         await checker.save()
     return {"fetched": fetched, "new_trades": added, "tokens": len(tokens), "alerts": alerts, "errors": errors}
+
+
+async def _hidden_clause(session: AsyncSession, settings: Settings):
+    """SQL condition matching trades the lists hide (tokenized stocks, tokens that failed safety)."""
+    from sqlalchemy import and_, case, func, or_
+
+    from app.services.stocks import EQUITY_CHAINS, KNOWN_TICKERS
+
+    parts = []
+    if settings.exclude_stocks:
+        stored, _ = await load_snapshot(session, STOCKS_KEY)
+        known = {str(a).lower() for a in (stored or [])}
+        if known:
+            parts.append(func.lower(SmartMoneyTrade.token_address).in_(known))
+        parts.append(and_(
+            SmartMoneyTrade.chain.in_(EQUITY_CHAINS), func.upper(SmartMoneyTrade.token_symbol).in_(KNOWN_TICKERS),
+        ))
+    extra = parse_symbols(settings.exclude_symbols)
+    if extra:
+        parts.append(func.upper(SmartMoneyTrade.token_symbol).in_(extra))
+    if settings.safety_filter:
+        keys = sorted(await blocked_keys(session))
+        # One "chain:address" key per row compared with IN lists. (A chain of hundreds of
+        # OR/AND terms blew SQLite's expression-depth limit of 1000 on real data.)
+        row_key = SmartMoneyTrade.chain.concat(":").concat(
+            case((SmartMoneyTrade.chain == "sol", SmartMoneyTrade.token_address),
+                 else_=func.lower(SmartMoneyTrade.token_address)))
+        for start in range(0, len(keys), 400):
+            parts.append(row_key.in_(keys[start:start + 400]))
+    return or_(*parts) if parts else None
+
+
+async def query_events(
+    session: AsyncSession, *, chain: str | None = None, token: str | None = None, wallet: str | None = None,
+    side: str | None = None, since: datetime | None = None, until: datetime | None = None,
+    min_usd: float | None = None, include_hidden: bool = False, limit: int = 50, offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """Stored smart-money / KOL trades, newest first, with the total for pagination."""
+    from sqlalchemy import func, not_
+
+    conditions = []
+    if chain:
+        conditions.append(SmartMoneyTrade.chain == chain)
+    if token:
+        conditions.append(func.lower(SmartMoneyTrade.token_address) == token.lower())
+    if wallet:
+        conditions.append(func.lower(SmartMoneyTrade.wallet) == wallet.lower())
+    if side:
+        conditions.append(SmartMoneyTrade.side == side)
+    if since:
+        conditions.append(SmartMoneyTrade.traded_at >= since)
+    if until:
+        conditions.append(SmartMoneyTrade.traded_at <= until)
+    if min_usd is not None:
+        conditions.append(SmartMoneyTrade.amount_usd >= min_usd)
+    if not include_hidden:
+        hidden = await _hidden_clause(session, get_settings())
+        if hidden is not None:
+            conditions.append(not_(hidden))
+    total = await session.scalar(select(func.count()).select_from(SmartMoneyTrade).where(*conditions)) or 0
+    rows = (await session.scalars(
+        select(SmartMoneyTrade).where(*conditions)
+        .order_by(SmartMoneyTrade.traded_at.desc(), SmartMoneyTrade.id.desc()).limit(limit).offset(offset)
+    )).all()
+    return [trade_to_dict(row) for row in rows], int(total)

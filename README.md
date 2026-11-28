@@ -213,6 +213,14 @@ All settings live in [`.env.example`](.env.example) with comments. The important
 
 ## Dashboard and API
 
+* **REST API v1** (`/api/v1`): one response envelope, pagination, validation, API-key authentication and stable
+  error codes. Reference: [`docs/api.md`](docs/api.md) and `/docs`. The older routes keep working unchanged.
+* **Database:** Alembic migrations run automatically at startup (with an automatic backup of a SQLite file first);
+  smart-money history is now kept forever. See [`docs/database.md`](docs/database.md).
+* **Data sources and their limits:** [`docs/providers.md`](docs/providers.md).
+* **Security:** without `API_AUTH_KEYS` the v1 API answers only requests from this machine.
+
+
 Open `http://127.0.0.1:8000/ui`. Sortable columns, chain filter, search, "hide risky", a
 detail drawer with reasons and flags, ★ watchlist, auto-refresh every 15 s.
 
@@ -231,6 +239,13 @@ DexScreener boosts ────────────────────�
 
 `scripts/run_worker.py` collects, scores, stores and alerts (a lock allows only one worker).
 `app/api/main.py` serves the dashboard. `scripts/app.py` starts both and opens the window.
+
+## Roadmap
+
+Phase 1a (done): migration repair, permanent history, versioned API. Next: wallet intelligence (PnL, win rate, drawdown,
+snapshots, early entries, smart-money timeline), then consensus / wallet clusters / lifecycle / extended risk, signal
+backtesting, multi-user Telegram bots, accounts and an admin panel. Each phase ships with tests and docs; nothing
+healthy is removed.
 
 ## Legacy: FOMO whale tracker (off by default)
 
@@ -401,6 +416,15 @@ alert می‌گیرند و نمی‌توانند کاربر اضافه یا حذ
 * اگر توکن ربات لو رفت: در BotFather دستور `/revoke` را بزنید و توکن جدید را در `.env` بگذارید.
 
 جزئیات بیشتر: [`SECURITY.md`](SECURITY.md)
+
+## API نسخه‌بندی‌شده، دیتابیس و Migration
+
+* **API نسخهٔ ۱** (`/api/v1`): ساختار پاسخ یکسان، صفحه‌بندی، اعتبارسنجی، احراز هویت با کلید و کدهای خطای ثابت.
+  مرجع: [`docs/api.md`](docs/api.md). مسیرهای قدیمی بدون تغییر کار می‌کنند. بدون `API_AUTH_KEYS` فقط همین سیستم
+  می‌تواند API نسخهٔ ۱ را صدا بزند.
+* **دیتابیس:** Migration های Alembic هنگام شروع خودکار اجرا می‌شوند (قبلش از فایل SQLite خودکار نسخهٔ پشتیبان در
+  پوشهٔ `backups/` گرفته می‌شود) و تاریخچهٔ smart money حالا **برای همیشه** ذخیره می‌شود. جزئیات: [`docs/database.md`](docs/database.md).
+* **محدودیت‌های منابع داده:** [`docs/providers.md`](docs/providers.md).
 
 ## لایسنس
 

@@ -10,10 +10,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analyzers.live_analytics import flow_summary, snapshot_delta, trader_archetype, whale_score
+from app.api.v1 import router as v1_router
+from app.api.v1.common import install_error_handlers
 from app.config.settings import get_settings
+from app.database.migrate import ensure_schema
 from app.database.models import (
     Alert,
-    Base,
     CollectionRun,
     Trade,
     Trader,
@@ -36,14 +38,14 @@ from app.services.market_data import token_market_data
 async def lifespan(_: FastAPI):
     settings = get_settings()
     create_provider(settings)
-    if settings.mock_mode or settings.database_url.startswith("sqlite"):
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+    await ensure_schema()  # Alembic migrations, never create_all
     yield
     await engine.dispose()
 
 
-app = FastAPI(title="FOMO Whale Intelligence", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Token Radar / FOMO Smart Money Intelligence", version="0.3.0", lifespan=lifespan)
+install_error_handlers(app)
+app.include_router(v1_router)  # /api/v1 (envelope, pagination, auth); older routes below are unchanged
 
 
 def trader_dict(item: Trader) -> dict:

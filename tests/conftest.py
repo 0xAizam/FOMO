@@ -1,6 +1,13 @@
-import pytest
+import os
 
-import app.providers.gmgn as _gmgn_module
+# Tests must NEVER touch the real database: point the app at a throwaway file BEFORE anything
+# imports the settings or creates the engine (environment variables beat the .env file).
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./.pytest-fomo.db"
+os.environ["AUTO_MIGRATE"] = "true"
+
+import pytest  # noqa: E402
+
+import app.providers.gmgn as _gmgn_module  # noqa: E402
 from app.providers.public_markets import PublicMarkets
 
 # Keep the real implementations so dedicated tests can use them.

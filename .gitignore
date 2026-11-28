@@ -37,3 +37,7 @@ reports/
 .zcode/
 .claude/settings.local.json
 .claude/projects/
+
+# test database + migration backups (never commit data)
+.pytest-fomo.db*
+backups/

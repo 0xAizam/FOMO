@@ -1,0 +1,69 @@
+# REST API v1 (`/api/v1`)
+
+Interactive reference: `http://127.0.0.1:8000/docs` (OpenAPI). The older un-versioned routes
+(`/gmgn/*`, `/discovery/*`, `/smart-money/*`, `/watchlist`, `/token/*`, `/dashboard`, …) keep working
+unchanged; new features are added under `/api/v1` and old routes are never removed without a migration plan.
+
+## Conventions
+
+Every v1 response has the same envelope:
+
+```json
+{ "data": [], "meta": { "generated_at": "2026-11-28T02:34:21Z", "pagination": {} }, "error": null }
+```
+
+Errors use the same envelope with `data: null` and a stable machine-readable code:
+
+```json
+{ "data": null, "meta": { "generated_at": "..." },
+  "error": { "code": "validation_error", "message": "Invalid request parameters.",
+             "details": [ { "field": "limit", "message": "Input should be greater than or equal to 1" } ] } }
+```
+
+| HTTP | `error.code` | Meaning |
+|---|---|---|
+| 401 | `unauthorized` | API keys are configured and the request has none / a wrong one |
+| 403 | `api_key_required` | no keys configured and the caller is not on this machine |
+| 404 | `not_found` | unknown token / not on the watchlist |
+| 422 | `validation_error` | bad parameter (`details` lists every field) |
+| 429 | `rate_limited` | the data provider (GMGN) asked us to slow down |
+| 503 | `provider_unavailable` | the required provider is disabled or down |
+| 500 | `internal_error` | unexpected; details are in the server log only, never in the response |
+
+**Pagination** – list endpoints take `limit` (1-200, default 50) and `offset`, and return
+`meta.pagination = { limit, offset, total, returned, has_more }`.
+
+**Authentication** – with no `API_AUTH_KEYS` only requests from this machine are accepted. Set
+`API_AUTH_KEYS=key1,key2` (or `sha256:<hex digest>` entries so the plain key is not stored) and send
+`Authorization: Bearer <key>` or `X-API-Key: <key>`. Keys are compared in constant time. Roles and
+per-user data ownership arrive with the multi-user phase; today every valid key is the owner.
+
+**Data honesty** – responses carry `meta.source` / `as_of` / `age_seconds` where it applies. Missing
+values are `null`, never invented, and endpoints list their known limitations.
+
+## Endpoints
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/v1/health` | service status, schema revision vs head, per-source data freshness, provider notes |
+| `GET /api/v1/tokens` | ranked hot tokens. Filters: `chain`, `min_heat`, `min_liquidity_usd`, `min_market_cap_usd`, `verified_only`, `q`; `sort` (`heat`, `market_cap_usd`, `liquidity_usd`, `volume_usd`, `change_1h`, `change_5m`) and `order` |
+| `GET /api/v1/tokens/{address}/risk` | safety verdict + holder-distribution risk for one contract (`chain=auto` detects the network). Never claims "safe" |
+| `GET /api/v1/smart-money` | tokens smart-money/KOL wallets are buying. `window`: `1h`, `6h`, `24h`, `7d`, `30d`; `chain`; `min_level` |
+| `GET /api/v1/smart-money/events` | the stored trade history (kept permanently). Filters: `chain`, `token`, `wallet`, `side`, `since`, `until`, `min_usd`, `include_hidden` |
+| `GET /api/v1/alerts` | alert history. Filters: `type`, `since` |
+| `GET /api/v1/watchlists` | the default watchlist |
+| `POST /api/v1/watchlists/items` | add a token (`address`, `chain=auto|sol|bsc|…`, `symbol`, `note`) |
+| `DELETE /api/v1/watchlists/items/{chain}/{address}` | remove a token |
+
+Planned (later phases, same rules): `/wallets`, `/wallets/{address}/performance|history|trades`,
+`/tokens/{address}/lifecycle|consensus`, `/early-entries`, `/clusters`, `/signals`, `/signals/backtest`,
+`/bots`, `/bots/{id}/users`, `/users`.
+
+## Examples
+
+```text
+curl "http://127.0.0.1:8000/api/v1/tokens?chain=sol&min_heat=60&verified_only=true&limit=10"
+curl "http://127.0.0.1:8000/api/v1/smart-money?window=7d&min_level=strong"
+curl "http://127.0.0.1:8000/api/v1/smart-money/events?wallet=<address>&since=2026-11-27T00:00:00Z&limit=100"
+curl -H "Authorization: Bearer <key>" "https://your-host/api/v1/alerts?type=GMGN_SMART_MONEY"
+```

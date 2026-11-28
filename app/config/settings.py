@@ -112,7 +112,8 @@ class Settings(BaseSettings):
     smart_money_window_minutes: int = Field(default=60, ge=5, le=1440)
     smart_money_min_trade_usd: float = Field(default=50, ge=0)
     smart_money_cluster_min_wallets: int = Field(default=3, ge=2)
-    smart_money_retention_hours: int = Field(default=48, ge=1)
+    # 0 = keep smart-money history forever (default). A positive value prunes older rows.
+    smart_money_retention_hours: int = Field(default=0, ge=0)
     # A hot token whose heat score reaches this value raises an alert.
     discovery_alert_score: float = Field(default=65, ge=0, le=100)
     discovery_min_liquidity_usd: float = Field(default=5000, ge=0)
@@ -130,6 +131,11 @@ class Settings(BaseSettings):
     safety_hide_unverified: bool = True
     safety_lookups_per_cycle: int = Field(default=8, ge=0, le=60)
     safety_cache_minutes: int = Field(default=30, ge=1)
+    # Run Alembic migrations automatically at startup (API, worker, scripts).
+    auto_migrate: bool = True
+    # API v1 access: comma-separated keys ("sha256:<hex>" digests also accepted). Empty = only
+    # local (loopback) requests are accepted; set keys before exposing the API anywhere else.
+    api_auth_keys: str = ""
     # Desktop app: keep the API + worker (and Telegram alerts) running after the window closes.
     keep_running_in_background: bool = False
     # Extra tickers to hide, comma-separated (e.g. "TSLA,AAPL").

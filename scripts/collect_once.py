@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.collectors.leaderboard import LeaderboardCollector
 from app.config.settings import get_settings
-from app.database.models import Base
+from app.database.migrate import ensure_schema
 from app.database.session import SessionLocal, engine
 from app.providers.factory import create_provider
 from app.services.ingestion_service import IngestionService
@@ -19,8 +19,7 @@ from app.utils.logging import configure_logging
 async def run() -> None:
     settings = get_settings()
     provider = create_provider(settings)
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    await ensure_schema()
     try:
         async with SessionLocal() as session:
             count = await IngestionService(

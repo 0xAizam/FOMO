@@ -2,7 +2,7 @@
 
 Use Python 3.12, `pytest`, and `ruff check .`. Crawl mode needs a local browser, so run
 `playwright install chromium` after `pip install -e ".[dev]"`; use `DATA_PROVIDER=mock`
-for offline development. Run `alembic upgrade head` against PostgreSQL for migrations.
+for offline development. Schema changes go through Alembic only (see `docs/database.md`); the app upgrades the database at startup. REST API reference: `docs/api.md`; provider limits: `docs/providers.md`.
 
 On Windows, `run.bat` does that setup and opens `scripts/launcher.py`, a Tkinter window
 that runs each script as a subprocess and streams its output. The launcher must stay

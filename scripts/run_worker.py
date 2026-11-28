@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.collectors.leaderboard import LeaderboardCollector  # noqa: E402
 from app.config.settings import get_settings  # noqa: E402
-from app.database.models import Base  # noqa: E402
+from app.database.migrate import ensure_schema  # noqa: E402
 from app.database.session import SessionLocal, engine  # noqa: E402
 from app.monitoring.deduplication import RedisDeduplicator  # noqa: E402
 from app.providers.factory import create_provider  # noqa: E402
@@ -75,8 +75,7 @@ async def run() -> None:
         min_spacing_seconds=settings.gmgn_background_spacing_seconds,
     ) if settings.gmgn_enabled else None
     fomo_site = FomoSiteService(settings) if settings.fomo_site_enabled else None
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    await ensure_schema()  # Alembic migrations, never create_all
     last_onchain_scan = 0.0
     last_gmgn_enrich = 0.0
     last_smart_money = 0.0
