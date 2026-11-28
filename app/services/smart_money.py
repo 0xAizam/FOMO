@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analyzers import trade_quality
 from app.config.settings import Settings, get_settings
 from app.database.models import FeedSnapshot, SmartMoneyTrade
 from app.providers.gmgn import GmgnClient, GmgnProviderError
@@ -277,6 +278,7 @@ async def recent_trades(
                 if f"{t['chain']}:{t['token_address'] if t['chain'] == 'sol' else t['token_address'].lower()}"
                 not in blocked
             ]
+    trades = trade_quality.real_only(trades)           # wash trades, round trips, bad prints and duplicates never reach the lists
     if settings.exclude_stocks or extra:
         trades = [
             t for t in trades

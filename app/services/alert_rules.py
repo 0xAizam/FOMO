@@ -79,8 +79,23 @@ def _aware(value: datetime) -> datetime:
 
 # ------------------------------------------------------------------ events
 
+MEANING = {
+    "BUY": "A wallet that GMGN tags as smart money / KOL bought this token.",
+    "SELL": "A wallet that GMGN tags as smart money / KOL sold this token.",
+    "MULTIPLE": "Several different smart wallets bought this token within the window.",
+    "ACCUMULATION": "Smart wallets are buying much more than they sell: net money is flowing in.",
+    "DISTRIBUTION": "Smart wallets are selling much more than they buy: net money is flowing out.",
+    "CLUSTER": "Wallets that look linked (shared funder / transfers / repeated co-buying) bought together - treat them as one buyer, not as independent agreement.",
+    "LIFECYCLE": "The token moved to another stage of its life, based on the stored data.",
+}
+
+
 def _smart_text(title: str, chain: str, token: str, symbol: str | None, lines: list[str]) -> str:
-    return "\n".join([f"{title} · <b>{escape(str(symbol or short(token)))}</b> <i>{escape(chain)}</i>", *lines, token_links(chain, token)])[:4000]
+    key = next((k for k in MEANING if k in title.upper()), None)
+    meaning = [f"<b>What this means:</b> {MEANING[key]}"] if key else []
+    return "\n".join([f"{title} · <b>{escape(str(symbol or short(token)))}</b> <i>{escape(chain)}</i>", *lines, *meaning,
+                     f"<b>Check first:</b> /check <code>{escape(token)}</code> · /trades", token_links(chain, token),
+                     "<i>Information only, not financial advice.</i>"])[:4000]
 
 
 async def _hot_context(session: AsyncSession, cache: dict, chain: str, token: str) -> dict[str, Any]:

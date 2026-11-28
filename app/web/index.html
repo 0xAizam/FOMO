@@ -80,7 +80,7 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ad:{loaded:false,me:null,staff:false,users:[],stats:null,audit:[],tokens:[],newToken:"",err:""},ov:{loaded:false,err:"",health:null,signals:null,providers:[],changes:null,acc:null},cl:{rows:[],meta:null,loaded:false,err:""},lc:{rows:[],meta:null,loaded:false,err:"",stage:""},cmp:{q:"",live:false,rows:[],err:"",loading:false},ri:{data:null,err:"",loading:false},ai:{loaded:false,status:null,answer:null,sugg:null,err:"",loading:false,q:""},st:{loaded:false,err:"",usage:null,presets:{presets:[]},filters:[],favs:[]},bp:{msgs:[],health:null,list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ad:{loaded:false,me:null,staff:false,users:[],stats:null,audit:[],tokens:[],newToken:"",err:""},ov:{loaded:false,err:"",health:null,signals:null,providers:[],changes:null,acc:null},cl:{rows:[],meta:null,loaded:false,err:""},lc:{rows:[],meta:null,loaded:false,err:"",stage:""},cmp:{q:"",live:false,rows:[],err:"",loading:false},ri:{data:null,err:"",loading:false},tt:{data:null,err:"",loading:false},ai:{loaded:false,status:null,answer:null,sugg:null,err:"",loading:false,q:""},st:{loaded:false,err:"",usage:null,presets:{presets:[]},filters:[],favs:[]},bp:{msgs:[],health:null,list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
 const TABS=[["overview","🧭 Overview"],["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["clusters","🕸 Clusters"],["lifecycle","🔄 Lifecycle"],["compare","⚖ Compare"],["ai","💬 AI"],["settings","⚙ Settings"],["bots","🤖 Bots"],["admin","🛡 Admin"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
@@ -208,7 +208,7 @@ async function runInspect(addr,chain){
  try{const r=await fetch(`/token/inspect?address=${encodeURIComponent(I.q)}&chain=${I.chain}`);
   const d=await r.json();if(!r.ok)throw new Error(d.detail||("HTTP "+r.status));I.report=d}
  catch(e){I.error=String(e.message||e)}
- I.loading=false;I.chart=null;state.tl.data=null;render();if(I.report){loadChart(I.chartRes||"5m");loadTimeline(state.tl.win);loadRisk()}}
+ I.loading=false;I.chart=null;state.tl.data=null;render();if(I.report){loadChart(I.chartRes||"5m");loadTimeline(state.tl.win);loadRisk();loadTokenTrades()}}
 
 async function loadChart(res){
  const I=state.insp,r=I.report;if(!r)return;I.chartRes=res||I.chartRes;I.chartLoading=true;I.chartErr="";drawChart();
@@ -276,6 +276,10 @@ function selPanel(){
  <div>Tags</div><div class="m">${esc((n.tags||[]).join(", ")||"—")}</div></div>
  <a href="https://gmgn.ai/${I.report.chain}/address/${esc(n.address)}" target="_blank" rel="noopener">Open wallet on GMGN↗</a>`}
 
+function receivedBox(m){
+ if(!m)return"";
+ const top=(m.received_top||[]).map(r=>`<code>${esc(short(r.address))}</code> ${(r.pct*100).toFixed(1)}%${r.received_from?` <span class="m">from <code>${esc(short(r.received_from))}</code></span>`:""}`).join(" · ");
+ return`<div class="card" style="margin:10px 0;border-left:3px solid ${m.received_pct>=.2?"var(--red)":"var(--line)"}"><b>📥 Received, not bought:</b> <span class="${m.received_pct>=.2?"down":""}"><b>${(m.received_pct*100).toFixed(1)}%</b></span> of the supply sits in <b>${m.received_wallets||0}</b> wallet${(m.received_wallets||0)===1?"":"s"} that got the tokens by transfer and never bought them on the market${top?`<div class="m" style="font-size:12px;margin-top:4px">Biggest: ${top}</div>`:""}<div class="m" style="font-size:11px;margin-top:2px">Based on the top 100 holders. Large transferred shares often mean insiders or one owner spreading tokens across wallets.</div></div>`}
 function renderInspect(){
  const I=state.insp,r=I.report;
  const form=`<div class="sub"><input type="search" id="iq" style="min-width:min(520px,100%)" placeholder="Paste any token contract (Solana / BSC / Base / Robinhood …)" value="${esc(I.q)}">
@@ -298,10 +302,12 @@ function renderInspect(){
   <div style="margin-top:8px">${sec}</div></div>
  <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">📈 Chart</h3><div id="chartbox"></div></div>
  <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">🧠 Smart-money timeline</h3><div id="tlbox"></div></div>
+ <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">🧾 Real buys and sells (smart money)</h3><div id="ttbox"></div></div>
  <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">🛡 Risk checks, consensus and lifecycle</h3><div id="riskbox"></div></div>
  <div class="cards">${card("Holders",r.holder_count==null?"—":Number(r.holder_count).toLocaleString())}${card("Price",r.price_usd==null?"—":"$"+Number(r.price_usd).toPrecision(4))}${card("Δ 5m / 1h",pct(r.change?.["5m"])+" / "+pct(r.change?.["1h"]))}
   ${card("Mkt cap",money(r.market_cap_usd))}${card("Liquidity",money(r.liquidity_usd))}${card("Volume 24h",money(r.volume_24h_usd))}
   ${m?card("Top 10 hold",pc(m.top10_pct),m.top10_pct>=.5?"down":"")+card("Bought (market)",pc(m.bought_pct),"up")+card("Received (transfer)",pc(m.received_pct),m.received_pct>=.2?"down":"")+card("Bundlers hold",pc(m.bundler_pct),m.bundler_pct>=.2?"down":"")+card("Biggest linked cluster",pc(m.largest_cluster_pct)+" · "+m.largest_cluster_wallets+" wallets",m.largest_cluster_pct>=.2?"down":"")+card("Bubblemap risk",h.risk.score+"/100",h.risk.level==="danger"?"down":h.risk.level==="caution"?"":"up"):""}</div>
+ ${m?receivedBox(m):""}
  ${h?`<h3>Bubble map <span class="m" style="font-size:12px">(top ${m.listed_holders} holders, ${pc(m.coverage_pct)} of supply · bubble = % of supply)</span></h3>
  <div class="wrap" style="padding:8px"><svg id="bubbles" viewBox="0 0 900 520" style="width:100%;height:auto;background:#0e131c;border-radius:8px"></svg>
  <div style="padding:6px 4px;font-size:12px;color:var(--mute)">${[["bought","bought on market"],["received","received (amber ring)"]].map(([k,l])=>`<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ORIGIN_COL[k]}"></span> ${l}</span>`).join("")}${["dev","bundler","insider","sniper","smart_money","kol","pool"].map(k=>`<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ROLE_COL[k]}"></span> ${k.replace("_"," ")}</span>`).join("")}<span><span style="color:#5b9dff">◆</span> same funder · <span style="color:#f2b544">◆</span> same token sender</span></div></div>
@@ -749,12 +755,28 @@ function botExtrasHtml(b){
  const hist=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Delivery history</h3>${l24?`<div class="m" style="font-size:12px;margin-bottom:6px">Last 24h: ${l24.sent} sent · ${l24.failed} retrying · ${l24.dead} gave up · ${l24.suppressed} suppressed by cooldown${h.top_errors.length?" · top error: "+esc(h.top_errors[0][0]):""}</div>`:""}${(b.msgs||[]).length?`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">User</th><th class="l">Kind</th><th class="l">Status</th><th>Tries</th><th class="l">Error</th><th></th></tr></thead><tbody>${b.msgs.map(m=>`<tr><td class="l m">${ago(m.at)}</td><td class="l">${esc(m.user)}</td><td class="l">${esc((m.kind||"").replace(/_/g," "))}${m.priority==="high"?" 🚨":""}</td><td class="l">${statusChip(m.status==="sent"?"passed":m.status==="suppressed"?"unknown":m.status==="failed"?"potential":"confirmed")} <span class="m">${esc(m.status)}</span></td><td>${m.attempts}</td><td class="l m">${esc(m.last_error||"")}</td><td>${m.status==="failed"||m.status==="dead"?`<button class="seg" data-msgretry="${m.id}">Retry</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No alerts delivered yet.</div>`}</div>`;
  return settings+hist}
 
+async function loadTokenTrades(){
+ const r=state.insp.report;if(!r)return;const x=state.tt;x.loading=true;x.err="";x.data=null;drawTokenTrades();
+ try{const d=await v1(`/api/v1/tokens/${encodeURIComponent(r.address)}/trades?chain=${r.chain}&limit=40`);x.data=d}
+ catch(e){x.err=String(e.message||e)}
+ x.loading=false;drawTokenTrades()}
+function drawTokenTrades(){
+ const box=$("#ttbox");if(!box)return;const x=state.tt;
+ if(x.loading)return box.innerHTML=`<div class="empty" style="padding:24px">Loading trades…</div>`;
+ if(x.err)return box.innerHTML=`<div class="empty" style="padding:24px">${esc(x.err.includes("No smart-money trades")?"No smart-money or KOL wallet has traded this token yet, so there is nothing to list.":x.err)}</div>`;
+ if(!x.data)return box.innerHTML="";
+ const sm=x.data.meta.summary,rows=x.data.data,why={wash_trader:"wash-trader wallets",round_trip:"same-wallet buy+sell within 2 min",price_outlier:"price outliers",missing_data:"empty rows",duplicate:"duplicates",dust:"too small"};
+ const hidden=Object.entries(sm.hidden_by_reason||{}).map(([k,v])=>`${v} ${why[k]||k}`).join(", ");
+ box.innerHTML=`<div class="m" style="font-size:12px;margin-bottom:6px"><b>${sm.real_trades}</b> real trades: <span class="up">${sm.buys} buys (${money(sm.buy_usd)})</span> · <span class="down">${sm.sells} sells (${money(sm.sell_usd)})</span> · net <b class="${sm.net_usd>=0?"up":"down"}">${money(sm.net_usd)}</b> · ${sm.unique_buyers} buyers / ${sm.unique_sellers} sellers${sm.hidden_trades?` · <span title="${esc(hidden)}">${sm.hidden_trades} fake or meaningless trades hidden (${esc(hidden)})</span>`:" · nothing had to be hidden"}</div>
+ ${rows.length?`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Side</th><th>Amount</th><th>Price</th><th class="l">Wallet</th><th class="l">Note</th></tr></thead><tbody>${rows.map(t=>`<tr><td class="l m">${ago(t.time)}</td><td class="l ${t.side==="buy"?"up":"down"}"><b>${t.side==="buy"?"BUY":"SELL"}</b></td><td>${money(t.usd)}</td><td>${t.price_usd==null?"—":Number(t.price_usd).toPrecision(4)}</td><td class="l"><code data-wopen="${esc(state.insp.report.chain)}|${esc(t.wallet)}" style="cursor:pointer">${esc(t.wallet_name||short(t.wallet))}</code></td><td class="l m">${t.closes_position?"closed the whole position":""}${(t.wallet_tags||[]).includes("kol")||t.source==="kol"?" KOL":""}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No real trades above the minimum size.</div>`}
+ <div class="m" style="font-size:11px;margin-top:4px">${esc(x.data.meta.note)}</div>`}
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
  const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,bots:renderBots,overview:renderOverview,clusters:renderClusters,lifecycle:renderLifecycle,compare:renderCompare,ai:renderAi,settings:renderSettings,admin:renderAdmin,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
- if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline();drawRisk()}}
+ if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline();drawRisk();drawTokenTrades()}}
  const st=state.data.status,tg=state.data.tg;
  const age=a=>a==null?"waiting":a+"s ago";
  const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");

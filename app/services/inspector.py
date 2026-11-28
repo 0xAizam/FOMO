@@ -190,6 +190,10 @@ def analyze_holders(holders: list[dict[str, Any]]) -> dict[str, Any]:
         "largest_cluster_wallets": clusters[0]["wallets"] if clusters else 0,
         "clusters": len(clusters),
     }
+    receivers = sorted((n for n in people if n["origin"] == "received"), key=lambda n: -n["pct"])
+    metrics["received_wallets"] = len(receivers)
+    metrics["received_top"] = [{"address": n["address"], "pct": round(n["pct"], 4), "received_from": n["received_from"],
+                                "name": n["name"], "roles": n["roles"]} for n in receivers[:5]]
     risk, reasons = holder_risk(metrics)
     level = "danger" if risk >= 55 else "caution" if risk >= 15 else "low"
     return {"nodes": nodes, "clusters": clusters, "hubs": hubs[:40], "metrics": metrics,

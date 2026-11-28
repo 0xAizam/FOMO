@@ -24,6 +24,7 @@ from app.telegram.formatter import (
     format_hot_list,
     format_inspection,
     format_smart_list,
+    format_trades,
     format_wallet,
     format_wallets,
     money,
@@ -43,6 +44,7 @@ HELP = (
     "/feed — latest smart-money trades\n"
     "/alerts — recent alerts\n"
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
+    "/trades &lt;contract&gt; — the real buys and sells of a token (fake ones hidden)\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
     "/signals — recent watchlist dump-then-pump signals\n"
     "/chart &lt;contract&gt; [5m|15m|1h] — candlestick charts + trend read\n"
@@ -659,6 +661,33 @@ class TelegramHub:
                     return
                 await wi_service.set_tracked(session, target[1], target[0], False)
             await message.answer("✅ Stopped tracking (stored history is kept).")
+
+        @router.message(Command("trades"))
+        async def trades_cmd(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            address = parse_address(command)
+            if not address:
+                await message.answer("Usage: <code>/trades &lt;token contract address&gt;</code>")
+                return
+            from app.analyzers import trade_quality
+            from app.services import intelligence as intel_service
+
+            async with self._session_factory() as session:
+                try:
+                    chain, stored = await intel_service.token_trades_raw(session, None, address)
+                except ValueError as exc:
+                    await message.answer(f"ℹ️ {escape_html(str(exc))}")
+                    return
+            if not stored:
+                await message.answer("ℹ️ No smart-money or KOL wallet has traded this token yet, so there is nothing to list.")
+                return
+            real, filtered, counts = trade_quality.split(stored, self.settings.smart_money_min_trade_usd)
+            rows = sorted(real, key=lambda t: t["traded_at"], reverse=True)
+            items = [{"side": t["side"], "usd": t.get("amount_usd"), "wallet": t["wallet"], "wallet_name": t.get("wallet_name"),
+                      "closes_position": t.get("is_open_or_close") == 1 and t["side"] == "sell"} for t in rows]
+            symbol = next((t["token_symbol"] for t in stored if t.get("token_symbol")), None)
+            await message.answer(format_trades(symbol, chain, address, items, trade_quality.summarize(real, filtered, counts)))
 
         @router.message(Command("watch"))
         async def watch(message: Message, command: CommandObject) -> None:

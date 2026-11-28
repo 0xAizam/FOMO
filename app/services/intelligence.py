@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analyzers import trade_quality
 from app.analyzers.clusters import build_clusters
 from app.analyzers.consensus import compute_consensus, wallet_weight
 from app.analyzers.lifecycle import classify_lifecycle
@@ -115,7 +116,8 @@ async def wallet_weights(session: AsyncSession, chain: str, wallets: list[str]) 
 
 # ------------------------------------------------------------------ token lookups
 
-async def token_trades(session: AsyncSession, chain: str | None, token: str) -> tuple[str | None, list[dict[str, Any]]]:
+async def token_trades_raw(session: AsyncSession, chain: str | None, token: str) -> tuple[str | None, list[dict[str, Any]]]:
+    """Every stored smart-money trade of the token, fake ones included."""
     query = select(SmartMoneyTrade).where(func.lower(SmartMoneyTrade.token_address) == token.lower())
     if chain:
         query = query.where(SmartMoneyTrade.chain == chain)
@@ -124,6 +126,12 @@ async def token_trades(session: AsyncSession, chain: str | None, token: str) -> 
     if len(chains) > 1:
         raise ValueError(f"this address has smart-money trades on several chains ({', '.join(chains)}): pass ?chain=")
     return (chains[0] if chains else chain), [trade_to_dict(r) for r in rows]
+
+
+async def token_trades(session: AsyncSession, chain: str | None, token: str) -> tuple[str | None, list[dict[str, Any]]]:
+    """The REAL trades of the token: wash trades, round trips, bad prints, duplicates and empty rows are left out of every analysis."""
+    chain, trades = await token_trades_raw(session, chain, token)
+    return chain, trade_quality.real_only(trades)
 
 
 async def token_consensus(

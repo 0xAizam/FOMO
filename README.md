@@ -130,6 +130,7 @@ GeckoTerminal and DexScreener need **no** key.
 | `/check <contract>` | safety verdict, holders and how each holder got the token |
 | `/chart <contract> [5m\|15m\|1h]` | candlestick charts plus a plain trend read |
 | `/wallet <address> [chain]`, `/track`, `/untrack` | wallet PnL, win rate, early-entry score; follow a wallet |
+| `/trades <contract>` | the real buys and sells of a token; fake trades (wash traders, same-wallet round trips, bad prices) are hidden and counted |
 | `/watch <contract>`, `/unwatch`, `/watchlist`, `/signals` | watchlist and dump-then-pump signals |
 | `/adduser @name`, `/removeuser @name`, `/users` *(admins)* | manage who may use the bot — admins also get **👥 Users / ➕ Add user / ➖ Remove user** buttons under the chat (no typing) |
 | `/mute`, `/unmute` | pause pushes |
@@ -137,6 +138,8 @@ GeckoTerminal and DexScreener need **no** key.
 **More bots (dashboard → 🤖 Bots)** — add as many bots as you like. Tokens are verified with Telegram and stored **encrypted**; each bot has its own whitelist
 (*viewer* reads, *trader* also edits watchlists / wallets / rules, *admin* manages users; access can expire), its own alert settings (networks, alert types,
 minimum score / liquidity / volume, maximum risk, pause) and alert rules. Telegram commands for bot admins: `/setlevel @user trader 30`, `/rules`, `/addrule`, `/delrule`.
+
+**Every Telegram alert is laid out the same way:** a plain title, *What happened*, *What this means*, *Check first* (with the contract and the `/check` and `/trades` commands) and a reminder that it is information, not advice. `/check` also shows **Received, not bought**: the share of supply held by wallets that got their tokens by transfer.
 
 **Alert kinds:** consensus signal, early entry, smart-money buy, smart-money sell, multiple smart buys, whale accumulation, whale distribution, wallet-cluster
 activity, lifecycle change. Each rule has a priority (🚨 high goes first) and a cooldown per token; every attempt is stored (`sent` / `failed` → retried after

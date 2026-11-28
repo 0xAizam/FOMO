@@ -14,7 +14,7 @@ LEVEL_LABEL = {
 
 def format_alert(alert_type: str, username: str, score: float | None, confidence: float | None,
                  classification: str | None, rank: int | None) -> str:
-    lines = [f"WHALE ALERT: {alert_type}", f"Trader: @{username}"]
+    lines = [f"🐋 TRADER ALERT: {alert_type}", "A tracked trader's score or ranking changed.", f"Trader: @{username}"]
     if score is not None:
         lines.append(f"Whale Score: {score:.1f}")
     if confidence is not None:
@@ -95,7 +95,9 @@ def format_hot_list(rows: list[dict[str, Any]], title: str = "🔥 Hot tokens", 
     if not rows:
         return f"<b>{title}</b>\nNothing yet — the worker has not produced a ranking."
     body = "\n\n".join(format_hot_token(i, row) for i, row in enumerate(rows[:limit], start=1))
-    return f"<b>{title}</b>\n\n{body}"
+    legend = ("\n\n<i>Heat = a 0-100 score that adds up independent signals (trending, smart-money buying, momentum) and subtracts risk flags. "
+              "It screens tokens; it is not a buy signal.</i>")
+    return f"<b>{title}</b>\n\n{body}{legend}"
 
 
 def format_smart_token(index: int, row: dict[str, Any]) -> str:
@@ -119,7 +121,9 @@ def format_smart_list(rows: list[dict[str, Any]], limit: int = 6) -> str:
     if not rows:
         return f"<b>{title}</b>\nNo smart-money buys in the window yet."
     body = "\n\n".join(format_smart_token(i, row) for i, row in enumerate(rows[:limit], start=1))
-    return f"<b>{title}</b>\n\n{body}"
+    legend = ("\n\n<i>Wallets are the ones GMGN tags as smart money or KOL. The level (weak, medium, strong, very strong) says how many of them bought "
+              "close together; it is not a prediction. /trades shows the real buys and sells of a token.</i>")
+    return f"<b>{title}</b>\n\n{body}{legend}"
 
 
 def format_wallets(rows: list[dict[str, Any]], limit: int = 8) -> str:
@@ -143,14 +147,45 @@ def format_alert_row(alert: Any) -> str:
     return f"• <b>{escape(alert.alert_type.replace('GMGN_', ''))}</b> {escape(str(text))}" + (f"\n  {link}" if link else "")
 
 
+# alert type -> (icon, plain title, what it means, label of the number in usdValue)
+ALERT_INFO: dict[str, tuple[str, str, str, str | None]] = {
+    "GMGN_SMART_MONEY": ("🧠", "SMART MONEY CLUSTER",
+                         "Wallets that GMGN tags as smart money or KOL bought this token close together. A strong cluster means several of them agree - they can still be wrong.",
+                         "Smart-money buying"),
+    "GMGN_HOT_TOKEN": ("🔥", "HOT TOKEN",
+                       "The token's heat score (0-100) passed your alert threshold: several independent sources are pushing it at the same time, and its security was checked.",
+                       "Market cap"),
+    "GMGN_WATCHLIST_MOVE": ("⭐", "WATCHLIST MOVE",
+                            "A token you pinned to your watchlist moved sharply in price over the last 5 minutes or 1 hour.", "24h volume"),
+    "GMGN_WATCH_SIGNAL": ("📡", "WATCH SIGNAL · DUMP → PUMP",
+                          "On a token you pinned, one candle fell by at least your dump threshold and the very next candle rose by at least your pump threshold. "
+                          "It describes what just happened; it does not predict the next move.", None),
+    "GMGN_TRENDING": ("📈", "TRENDING", "The token is in GMGN's trending ranking right now.", "Volume"),
+    "GMGN_NEW_TOKEN": ("🆕", "NEW TOKEN", "A token was just created on a launchpad. New tokens are the riskiest kind: most go to zero.", None),
+    "GMGN_NEAR_GRADUATION": ("🎓", "NEAR GRADUATION",
+                             "A launchpad token is close to filling its bonding curve and moving to a real DEX pool.", None),
+    "GMGN_HOT_SEARCH": ("🔎", "HOT SEARCH", "The token is among the most searched on GMGN right now.", None),
+}
+
+
 def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
-    icon = {"GMGN_SMART_MONEY": "🧠", "GMGN_HOT_TOKEN": "🔥", "GMGN_WATCHLIST_MOVE": "⭐", "GMGN_WATCH_SIGNAL": "📡"}.get(alert_type, "🔔")
-    title = alert_type.replace("GMGN_", "").replace("_", " ")
-    lines = [f"{icon} <b>{escape(title)}</b>", escape(str(payload.get("text") or ""))]
-    if payload.get("address"):
-        lines.append(f"<code>{escape(payload['address'])}</code>")
-        lines.append(token_links(payload.get("chain"), payload["address"]))
-    return "\n".join(lines)
+    """One alert, laid out the same way every time: what it is, what happened, what it means, what to check."""
+    icon, title, meaning, value_label = ALERT_INFO.get(
+        alert_type, ("🔔", alert_type.replace("GMGN_", "").replace("_", " "), "An event from the data sources the app follows.", "Value"))
+    symbol, chain, address = payload.get("symbol"), payload.get("chain"), payload.get("address")
+    head = f"{icon} <b>{escape(title)}</b>"
+    if symbol or address:
+        head += f" · <b>{escape(str(symbol or short(address)))}</b>" + (f" <i>{escape(str(chain))}</i>" if chain else "")
+    lines = [head, f"<b>What happened:</b> {escape(str(payload.get('text') or '-'))}"]
+    if value_label and payload.get("usdValue") is not None:
+        lines.append(f"<b>{value_label}:</b> {money(payload['usdValue'])}")
+    lines.append(f"<b>What this means:</b> {escape(meaning)}")
+    if address:
+        lines.append(f"<b>Check first:</b> /check <code>{escape(address)}</code> (safety and holders) · /trades (real buys and sells) · /chart")
+        lines.append(f"<code>{escape(address)}</code>")
+        lines.append(token_links(chain, address))
+    lines.append("<i>Information only, not financial advice.</i>")
+    return "\n".join(lines)[:4000]
 
 
 def _usd(value: Any) -> str:
@@ -200,6 +235,46 @@ ORIGIN_LABEL = {"bought": "bought", "received": "received", "pool": "pool/LP", "
 VERDICT_ICON = {"danger": "🔴", "caution": "🟡", "clear": "🟢"}
 
 
+def received_line(m: dict[str, Any]) -> str:
+    """Plain-language line about supply that was TRANSFERRED to holders instead of bought by them."""
+    pct_received, wallets = m.get("received_pct") or 0, m.get("received_wallets") or 0
+    if not wallets:
+        return "📥 <b>Received, not bought:</b> none of the top holders got their tokens by transfer."
+    top = ", ".join(
+        f"<code>{escape(short(r['address']))}</code> {r['pct']:.1%}" + (f" (from <code>{escape(short(r['received_from']))}</code>)" if r.get("received_from") else "")
+        for r in (m.get("received_top") or [])[:3]
+    )
+    return (f"📥 <b>Received, not bought:</b> <b>{pct_received:.1%}</b> of the supply sits in {wallets} wallet{'s' if wallets != 1 else ''} that got "
+            f"their tokens by transfer and never bought them on the market" + (f" - biggest: {top}" if top else "") + ".")
+
+
+REASON_TEXT = {
+    "wash_trader": "wash-trader wallets", "round_trip": "same-wallet buy+sell within 2 min", "price_outlier": "price outliers",
+    "missing_data": "empty rows", "duplicate": "duplicates", "dust": "too small",
+}
+
+
+def format_trades(symbol: str | None, chain: str | None, address: str, rows: list[dict[str, Any]], summary: dict[str, Any], limit: int = 8) -> str:
+    """The latest REAL buys / sells of a token, with what was hidden and why."""
+    name = escape(str(symbol or short(address)))
+    lines = [f"🧾 <b>Real trades · {name}</b> <i>{escape(str(chain))}</i>",
+             f"<b>{summary['real_trades']}</b> real trades by smart-money / KOL wallets: 🟢 {summary['buys']} buys ({money(summary['buy_usd'])}) · "
+             f"🔴 {summary['sells']} sells ({money(summary['sell_usd'])}) · net <b>{money(summary['net_usd'])}</b> · "
+             f"{summary['unique_buyers']} buyers / {summary['unique_sellers']} sellers"]
+    if summary["hidden_trades"]:
+        reasons = ", ".join(f"{n} {REASON_TEXT.get(k, k)}" for k, n in summary["hidden_by_reason"].items())
+        lines.append(f"🚫 {summary['hidden_trades']} fake or meaningless trades hidden: {escape(reasons)}")
+    if not rows:
+        lines.append("No real trades above the minimum size yet.")
+    for t in rows[:limit]:
+        who = escape(str(t.get("wallet_name") or short(t["wallet"])))
+        close = " · closed the whole position" if t.get("closes_position") else ""
+        lines.append(f"{'🟢 BUY ' if t['side'] == 'buy' else '🔴 SELL'} {money(t.get('usd'))} · {who}{close}")
+    lines.append("<i>Only trades by wallets GMGN tags as smart money / KOL are recorded - not every trade of the token.</i>")
+    lines.append(token_links(chain, address))
+    return "\n".join(lines)[:4000]
+
+
 def format_inspection(report: dict[str, Any]) -> str:
     verdict = report["verdict"]
     chain = report.get("chain")
@@ -226,6 +301,7 @@ def format_inspection(report: dict[str, Any]) -> str:
         )
         for reason in holders["risk"]["reasons"][:4]:
             lines.append("  " + escape(reason))
+        lines.append(received_line(m))
         lines.append("<b>Top holders</b>")
         for node in [n for n in holders["nodes"] if "pool" not in n["roles"]][:6]:
             origin = ORIGIN_LABEL.get(node["origin"], node["origin"])
@@ -252,8 +328,11 @@ def format_signal_alert(s: dict[str, Any]) -> str:
     reasons = [str(r) for r in (s.get("reasons") or [])][:3]
     if reasons:
         lines.append("<i>" + escape(" · ".join(reasons)) + "</i>")
+    lines.append("<b>What this means:</b> several smart wallets that do NOT share a funder bought this token and the combined score reached your threshold. "
+                 "It is a consensus, not a prediction.")
+    lines.append(f"<b>Check first:</b> /check <code>{escape(str(s.get('token_address')))}</code> · /trades")
     lines.append(token_links(s.get("chain"), s.get("token_address")))
-    lines.append("<i>Not financial advice. Run /check on the contract before acting.</i>")
+    lines.append("<i>Information only, not financial advice.</i>")
     return "\n".join(lines)[:4000]
 
 
@@ -264,5 +343,6 @@ def format_early_entry_alert(e: dict[str, Any]) -> str:
     return "\n".join([
         f"🚀 <b>EARLY ENTRY</b> · {name} <i>{escape(str(e.get('chain')))}</i>",
         f"Wallet <code>{escape(short(e.get('wallet')))}</code> bought {when} after creation · score <b>{float(e.get('score') or 0):.0f}</b>",
+        "<b>What this means:</b> a wallet with a record of early buys bought this young token shortly after it was created. Early wallets are often wrong too.",
         token_links(e.get("chain"), e.get("token_address")),
     ])[:4000]

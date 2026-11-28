@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analyzers import trade_quality
 from app.database.models import SmartMoneyTrade
 from app.services.smart_money import trade_to_dict
 
@@ -116,7 +117,7 @@ async def token_timeline(
     chains = sorted({r.chain for r in rows})
     if len(chains) > 1:
         raise ValueError(f"this address has smart-money trades on several chains ({', '.join(chains)}): pass ?chain=")
-    trades = [trade_to_dict(r) for r in rows]
+    trades = trade_quality.real_only([trade_to_dict(r) for r in rows])
     result = build_timeline(trades, window, cluster_min=cluster_min)
     result["chain"] = chains[0] if chains else chain
     result["token_address"] = token

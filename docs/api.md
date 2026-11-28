@@ -120,6 +120,7 @@ values are `null`, never invented, and endpoints list their known limitations.
 | `GET /api/v1/wallets/ranking?window=` | wallets ranked by COMPUTED performance (rank score with components; volume never used; thin data excluded and counted) |
 | `GET /api/v1/wallets/{address}/behavior` | trading style, accumulating / distributing tokens, behaviour change (30d vs prior 30d), anomalies |
 | `GET /api/v1/tokens/{address}/intelligence?live=` | the token page: info, FDV, buy/sell counts, 17 risk checks, smart money, lifecycle + history, signals, early entries, data quality, what is missing |
+| `GET /api/v1/tokens/{address}/trades` | the REAL buys and sells of a token (smart-money / KOL trades); fake ones are hidden and counted in `meta.summary.hidden_by_reason` (`show_filtered=true` lists them with the reason) |
 | `GET /api/v1/tokens/{address}/lifecycle/history`, `GET /api/v1/lifecycle/changes` | stored stage changes of one token / of all tokens |
 | `GET /api/v1/compare/tokens?items=chain:addr,...` | side-by-side comparison of up to 6 tokens |
 | `GET /api/v1/tokens` (extended) | filters: `max_market_cap_usd`, `min_volume_usd`, `min_holders`, `max_age_hours`, `min_buy_sell_ratio`, `min_smart_buyers`, `min_smart_level`, `min_net_inflow_usd`, `max_rug_ratio`, `exclude_flagged`, `lifecycle`, `preset`, `saved` - `meta.filters_applied` and `dropped_missing` say what happened |

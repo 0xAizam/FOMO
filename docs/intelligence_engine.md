@@ -37,6 +37,12 @@ coordinated selling. Each has `status` (`confirmed` / `potential` / `passed` / `
 `source`. A missing input is **always `unknown`**, never `passed`. Liquidity removal and holder growth are `unknown` until the app has stored a history
 of liquidity / holders (the providers do not return one). GMGN reports LP *burn*, not time locks, so an unburned LP is `potential`, not `confirmed`.
 
+## Real vs fake trades
+`app/analyzers/trade_quality.py` hides a trade when it was made by a wash-trader wallet (GMGN tag), is a same-wallet buy+sell of nearly the same size within 2 minutes (volume painting), has a price more than 10x away from the token's median price, is a duplicate transaction, has no usable value, or is below the minimum size. Hidden trades never reach the smart-money lists, consensus, signals, timeline or alerts; nothing is deleted and the API reports how many were hidden and why. Only trades by GMGN-tagged smart-money / KOL wallets are recorded, so this is not every trade of the token.
+
+## Received, not bought
+For the top 100 holders the holder analysis reports the share of supply held by wallets that **received** their tokens by transfer and never bought them (`received_pct`, `received_wallets`, `received_top` with the sender of each), shown in the Inspector, in `/check` and in the risk score.
+
 ## Token page, lifecycle history and comparison
 `/tokens/{address}/intelligence` combines the checks with FDV, 24h buy / sell counts, consensus, lifecycle (stage + stored history), signals, early
 entries, stored price points, a `data_quality` block (source, age, completeness, confidence) and an explicit `missing` list. `live=true` reads GMGN.

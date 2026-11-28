@@ -201,3 +201,34 @@ async def lifecycle_changes(
     total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = (await session.scalars(query.order_by(TokenLifecycleEvent.at.desc()).offset(page.offset).limit(page.limit))).all()
     return paged(wi._json_safe([token_intel.event_dict(e) for e in rows]), page, total=total, source="token_lifecycle_events")
+
+
+@router.get("/tokens/{address}/trades", summary="The REAL buys and sells of a token (fake trades are hidden and counted)")
+async def token_trades(
+    address: str, chain: str | None = Query(None, pattern=CHAIN_PATTERN),
+    side: str | None = Query(None, pattern="^(buy|sell)$"),
+    show_filtered: bool = Query(False, description="also list the hidden trades with the reason each was hidden"),
+    min_usd: float = Query(50, ge=0), page: Page = Depends(pagination), session: AsyncSession = Depends(get_session),
+):
+    from app.analyzers import trade_quality
+
+    try:
+        chain, trades = await intel.token_trades_raw(session, chain, address)
+    except ValueError as exc:
+        raise ApiError(422, "ambiguous_chain", str(exc)) from exc
+    if not trades:
+        raise ApiError(404, "not_found", "No smart-money trades are stored for this token.")
+    real, filtered, counts = trade_quality.split(trades, min_usd)
+    rows = real + (filtered if show_filtered else [])
+    if side:
+        rows = [t for t in rows if t["side"] == side]
+    rows.sort(key=lambda t: t["traded_at"], reverse=True)
+    items = [{"time": t["traded_at"], "side": t["side"], "usd": t.get("amount_usd"), "price_usd": t.get("price_usd"), "wallet": t["wallet"],
+              "wallet_name": t.get("wallet_name"), "wallet_tags": t.get("wallet_tags") or [], "source": t.get("source"),
+              "closes_position": t.get("is_open_or_close") == 1 and t["side"] == "sell", "tx_hash": t.get("tx_hash"),
+              "filtered_reasons": t.get("filtered_reasons", [])} for t in rows]
+    return paged(wi._json_safe(items[page.offset:page.offset + page.limit]), page, total=len(items), chain=chain, token_address=address,
+                 summary=trade_quality.summarize(real, filtered, counts),
+                 source="stored GMGN smart-money / KOL trades",
+                 note="Only trades by GMGN-tagged smart-money / KOL wallets are recorded; this is not every trade of the token. "
+                      "Hidden: wash-trader wallets, same-wallet round trips within 2 minutes, price outliers, duplicates, empty rows and trades under min_usd.")
