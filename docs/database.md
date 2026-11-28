@@ -48,6 +48,7 @@ Offline SQL generation (`--sql`) is not supported because the guarded migrations
 | `0009_wallet_clusters` | wallet_clusters, wallet_cluster_members |
 | `0010_signals` | signals |
 | `0011_bot_platform` | bots (encrypted tokens), bot_users, alert_rules, alert_deliveries |
+| `0012_accounts` | users, auth_tokens (hashed), audit_log, bots.owner_user_id |
 
 History note: `0001_initial` used to run `create_all` with the *current* models, which made every later revision
 fail on a fresh database (`duplicate column name`). It was rewritten as a frozen baseline; databases already at any

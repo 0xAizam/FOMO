@@ -1,0 +1,18 @@
+# Optional PostgreSQL for production-style deployments (the default is a local SQLite file).
+#   POSTGRES_PASSWORD=choose-a-long-password docker compose -f docker-compose.postgres.yml up -d
+# then set DATABASE_URL=postgresql+asyncpg://fomo:<password>@127.0.0.1:5432/fomo in .env
+# and copy existing data with: python scripts/copy_database.py  (see docs/deployment.md)
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fomo
+      POSTGRES_DB: fomo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"   # local only; never publish the database to the internet
+    volumes:
+      - fomo_pg:/var/lib/postgresql/data
+volumes:
+  fomo_pg:

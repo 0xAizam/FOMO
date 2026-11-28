@@ -9,14 +9,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.common import Access, ApiError, ok
+from app.api.v1.common import Access, ApiError, Principal, ok, require_access
 from app.config.settings import get_settings
 from app.database.session import get_session
-from app.services import bot_crypto
+from app.services import accounts, bot_crypto
 from app.services import bots as bots_service
 from app.services import wallet_intel as wi
 
@@ -67,6 +67,17 @@ async def verify_token(token: str) -> dict[str, Any]:
         await bot.session.close()
 
 
+async def _bot(session: AsyncSession, principal: Principal, bot_id: int):
+    """A bot the caller may manage: staff see every bot, an account only its own (others look like 404)."""
+    try:
+        bot = await bots_service.get_bot(session, bot_id)
+    except LookupError as exc:
+        raise _refuse(exc) from exc
+    if not principal.is_staff and bot.owner_user_id != principal.user_id:
+        raise ApiError(404, "not_found", "unknown bot")
+    return bot
+
+
 def _refuse(exc: Exception) -> ApiError:
     if isinstance(exc, LookupError):
         return ApiError(404, "not_found", str(exc))
@@ -74,17 +85,30 @@ def _refuse(exc: Exception) -> ApiError:
 
 
 @router.get("/bots", summary="Bots (tokens are never returned)")
-async def list_bots(session: AsyncSession = Depends(get_session)):
+async def list_bots(principal: Principal = Depends(require_access), session: AsyncSession = Depends(get_session)):
     from sqlalchemy import select
 
     from app.database.models import Bot
 
-    rows = (await session.scalars(select(Bot).order_by(Bot.id))).all()
+    query = select(Bot).order_by(Bot.id)
+    if not principal.is_staff:
+        query = query.where(Bot.owner_user_id == principal.user_id)
+    rows = (await session.scalars(query)).all()
     return ok([bots_service.bot_dict(b) for b in rows])
 
 
 @router.post("/bots", status_code=201, summary="Add a bot (token goes in the body, is verified and stored encrypted)")
-async def add_bot(body: BotIn, session: AsyncSession = Depends(get_session)):
+async def add_bot(body: BotIn, request: Request, principal: Principal = Depends(require_access),
+                  session: AsyncSession = Depends(get_session)):
+    from sqlalchemy import func, select
+
+    from app.database.models import Bot
+
+    if not principal.is_staff:
+        limit = get_settings().max_bots_per_user
+        owned = await session.scalar(select(func.count()).select_from(Bot).where(Bot.owner_user_id == principal.user_id)) or 0
+        if owned >= limit:
+            raise ApiError(422, "validation_error", f"Bot limit reached ({limit} per account).")
     token = body.token.strip()
     info: dict[str, Any] = {}
     if not bot_crypto.valid_token_format(token):
@@ -101,11 +125,17 @@ async def add_bot(body: BotIn, session: AsyncSession = Depends(get_session)):
                                          telegram_id=info.get("telegram_id"), reserved_fingerprints=reserved)
     except (bots_service.BotError, bot_crypto.CryptoError) as exc:
         raise _refuse(exc) from exc
+    bot.owner_user_id = principal.user_id
+    await session.commit()
+    await accounts.audit(session, principal.label, "bot_added", target=f"bot:{bot.id}",
+                         ip=request.client.host if request.client else None)
     return ok(bots_service.bot_dict(bot), note="The bot starts polling within about 20 seconds (worker must be running).")
 
 
 @router.patch("/bots/{bot_id}", summary="Enable or disable a bot")
-async def patch_bot(bot_id: int, body: EnabledIn, session: AsyncSession = Depends(get_session)):
+async def patch_bot(bot_id: int, body: EnabledIn, principal: Principal = Depends(require_access),
+                    session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     try:
         return ok(bots_service.bot_dict(await bots_service.set_enabled(session, bot_id, body.enabled)))
     except LookupError as exc:
@@ -113,27 +143,30 @@ async def patch_bot(bot_id: int, body: EnabledIn, session: AsyncSession = Depend
 
 
 @router.delete("/bots/{bot_id}", summary="Delete a bot with its users and rules")
-async def delete_bot(bot_id: int, session: AsyncSession = Depends(get_session)):
+async def delete_bot(bot_id: int, request: Request, principal: Principal = Depends(require_access),
+                     session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     try:
         await bots_service.delete_bot(session, bot_id)
     except LookupError as exc:
         raise _refuse(exc) from exc
+    await accounts.audit(session, principal.label, "bot_deleted", target=f"bot:{bot_id}",
+                         ip=request.client.host if request.client else None)
     return ok({"deleted": bot_id})
 
 
 # ------------------------------------------------------------------ whitelist
 
 @router.get("/bots/{bot_id}/users", summary="The bot's whitelist")
-async def list_users(bot_id: int, session: AsyncSession = Depends(get_session)):
-    try:
-        await bots_service.get_bot(session, bot_id)
-    except LookupError as exc:
-        raise _refuse(exc) from exc
+async def list_users(bot_id: int, principal: Principal = Depends(require_access), session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     return ok(wi._json_safe([bots_service.user_dict(u) for u in await bots_service.list_users(session, bot_id)]))
 
 
 @router.post("/bots/{bot_id}/users", status_code=201, summary="Allow a user (level + optional expiry)")
-async def add_user(bot_id: int, body: UserIn, session: AsyncSession = Depends(get_session)):
+async def add_user(bot_id: int, body: UserIn, principal: Principal = Depends(require_access),
+                   session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     expires = datetime.now(UTC) + timedelta(days=body.days) if body.days else None
     try:
         user = await bots_service.add_user(session, bot_id, body.username, body.level, expires)
@@ -143,7 +176,9 @@ async def add_user(bot_id: int, body: UserIn, session: AsyncSession = Depends(ge
 
 
 @router.patch("/bots/{bot_id}/users/{username}", summary="Change level / expiry / mute")
-async def patch_user(bot_id: int, username: str, body: UserPatch, session: AsyncSession = Depends(get_session)):
+async def patch_user(bot_id: int, username: str, body: UserPatch, principal: Principal = Depends(require_access),
+                     session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     expires = datetime.now(UTC) + timedelta(days=body.days) if body.days else None
     try:
         user = await bots_service.update_user(session, bot_id, username, body.level, expires, body.clear_expiry, body.muted)
@@ -153,7 +188,9 @@ async def patch_user(bot_id: int, username: str, body: UserPatch, session: Async
 
 
 @router.delete("/bots/{bot_id}/users/{username}", summary="Revoke a user's access and alerts")
-async def remove_user(bot_id: int, username: str, session: AsyncSession = Depends(get_session)):
+async def remove_user(bot_id: int, username: str, principal: Principal = Depends(require_access),
+                      session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     if not await bots_service.remove_user(session, bot_id, username):
         raise ApiError(404, "not_found", "unknown user")
     return ok({"removed": username})
@@ -162,17 +199,16 @@ async def remove_user(bot_id: int, username: str, session: AsyncSession = Depend
 # ------------------------------------------------------------------ rules
 
 @router.get("/bots/{bot_id}/rules", summary="Alert rules of a bot")
-async def list_rules(bot_id: int, session: AsyncSession = Depends(get_session)):
-    try:
-        await bots_service.get_bot(session, bot_id)
-    except LookupError as exc:
-        raise _refuse(exc) from exc
+async def list_rules(bot_id: int, principal: Principal = Depends(require_access), session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     return ok(wi._json_safe([bots_service.rule_dict(r) for r in await bots_service.list_rules(session, bot_id)]),
               kinds=list(bots_service.RULE_KINDS))
 
 
 @router.post("/bots/{bot_id}/rules", status_code=201, summary="Create an alert rule (only future events are delivered)")
-async def add_rule(bot_id: int, body: RuleIn, session: AsyncSession = Depends(get_session)):
+async def add_rule(bot_id: int, body: RuleIn, principal: Principal = Depends(require_access),
+                   session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     try:
         rule = await bots_service.add_rule(session, bot_id, body.name, body.kind, body.params, body.bot_user_id)
     except (bots_service.BotError, LookupError) as exc:
@@ -181,7 +217,9 @@ async def add_rule(bot_id: int, body: RuleIn, session: AsyncSession = Depends(ge
 
 
 @router.delete("/bots/{bot_id}/rules/{rule_id}", summary="Delete an alert rule")
-async def delete_rule(bot_id: int, rule_id: int, session: AsyncSession = Depends(get_session)):
+async def delete_rule(bot_id: int, rule_id: int, principal: Principal = Depends(require_access),
+                      session: AsyncSession = Depends(get_session)):
+    await _bot(session, principal, bot_id)
     if not await bots_service.delete_rule(session, bot_id, rule_id):
         raise ApiError(404, "not_found", "unknown rule")
     return ok({"deleted": rule_id})

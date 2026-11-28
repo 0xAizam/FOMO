@@ -17,8 +17,10 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import get_settings
+from app.database.session import get_session
 
 LOGGER = logging.getLogger(__name__)
 API_PREFIX = "/api/v1"
@@ -129,10 +131,21 @@ def install_error_handlers(app) -> None:
 
 @dataclass(frozen=True)
 class Principal:
-    """Who is calling. Roles and per-user ownership arrive with the multi-user phase."""
+    """Who is calling: the local ``owner`` (loopback / API key) or an account (``admin`` / ``user``)."""
 
     role: str = "owner"
     via: str = "loopback"
+    user_id: int | None = None
+    username: str | None = None
+    token_id: int | None = None
+
+    @property
+    def is_staff(self) -> bool:
+        return self.role in ("owner", "admin")
+
+    @property
+    def label(self) -> str:
+        return self.username or self.role
 
 
 def _configured_keys() -> list[str]:
@@ -146,19 +159,45 @@ def _matches(token: str, key: str) -> bool:
     return hmac.compare_digest(token.encode(), key.encode())
 
 
-def require_access(request: Request) -> Principal:
-    """API key when ``API_AUTH_KEYS`` is set; otherwise only local requests are allowed."""
-    keys = _configured_keys()
-    if keys:
-        header = request.headers.get("authorization", "")
-        token = header[7:].strip() if header.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
-        if not token or not any(_matches(token, key) for key in keys):
-            raise ApiError(401, "unauthorized", "A valid API key is required (Authorization: Bearer <key>).")
-        return Principal(via="api_key")
+def _bearer(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    return header[7:].strip() if header.lower().startswith("bearer ") else request.headers.get("x-api-key", "").strip()
+
+
+def _is_local(request: Request) -> bool:
+    """Loopback caller that did NOT come through a reverse proxy (a proxy on this machine would make every
+    remote visitor look local)."""
+    if any(h in request.headers for h in ("x-forwarded-for", "forwarded", "x-real-ip")):
+        return False
     host = request.client.host if request.client else ""
-    if host not in LOOPBACK:
-        raise ApiError(403, "api_key_required", "Set API_AUTH_KEYS to allow requests from other machines.")
+    return host in LOOPBACK
+
+
+async def require_access(request: Request, session: AsyncSession = Depends(get_session)) -> Principal:
+    """Owner API key, an account token, or - with no keys configured - a local request."""
+    token = _bearer(request)
+    keys = _configured_keys()
+    if token and any(_matches(token, key) for key in keys):
+        return Principal(via="api_key")
+    if token:
+        from app.services import accounts
+
+        found = await accounts.resolve_token(session, token)
+        if found:
+            user, row = found
+            return Principal(role=user.role, via="token", user_id=user.id, username=user.username, token_id=row.id)
+        raise ApiError(401, "unauthorized", "Invalid, expired or revoked token.")
+    if keys:
+        raise ApiError(401, "unauthorized", "A valid API key or login token is required (Authorization: Bearer <token>).")
+    if not _is_local(request):
+        raise ApiError(403, "api_key_required", "Log in, or set API_AUTH_KEYS to allow requests from other machines.")
     return Principal(via="loopback")
+
+
+def require_staff(principal: Principal = Depends(require_access)) -> Principal:
+    if not principal.is_staff:
+        raise ApiError(403, "forbidden", "This needs an administrator.")
+    return principal
 
 
 Access = Depends(require_access)

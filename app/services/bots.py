@@ -43,7 +43,7 @@ def level_at_least(level: str, needed: str) -> bool:
 def bot_dict(bot: Bot) -> dict[str, Any]:
     """Public view: never contains the token or anything derived from it except the bot's public numeric id."""
     return {"id": bot.id, "name": bot.name, "username": bot.username, "telegram_id": bot.telegram_id,
-            "enabled": bool(bot.enabled), "last_error": bot.last_error,
+            "enabled": bool(bot.enabled), "last_error": bot.last_error, "owner_user_id": bot.owner_user_id,
             "created_at": _aware(bot.created_at), "token": "stored encrypted"}
 
 

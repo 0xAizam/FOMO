@@ -23,7 +23,8 @@ Errors use the same envelope with `data: null` and a stable machine-readable cod
 | HTTP | `error.code` | Meaning |
 |---|---|---|
 | 401 | `unauthorized` | API keys are configured and the request has none / a wrong one |
-| 403 | `api_key_required` | no keys configured and the caller is not on this machine |
+| 403 | `api_key_required` | no keys configured and the caller is not on this machine (or came through a proxy) |
+| 403 | `forbidden` | the account's role is not allowed to do this |
 | 404 | `not_found` | unknown token / not on the watchlist |
 | 422 | `validation_error` | bad parameter (`details` lists every field) |
 | 429 | `rate_limited` | the data provider (GMGN) asked us to slow down |
@@ -33,10 +34,10 @@ Errors use the same envelope with `data: null` and a stable machine-readable cod
 **Pagination** – list endpoints take `limit` (1-200, default 50) and `offset`, and return
 `meta.pagination = { limit, offset, total, returned, has_more }`.
 
-**Authentication** – with no `API_AUTH_KEYS` only requests from this machine are accepted. Set
-`API_AUTH_KEYS=key1,key2` (or `sha256:<hex digest>` entries so the plain key is not stored) and send
-`Authorization: Bearer <key>` or `X-API-Key: <key>`. Keys are compared in constant time. Roles and
-per-user data ownership arrive with the multi-user phase; today every valid key is the owner.
+**Authentication** - three ways in (see `docs/deployment.md`): a request from this machine (only when no `API_AUTH_KEYS` is set and no reverse-proxy header
+is present) is the local owner; `API_AUTH_KEYS=key1,key2` (or `sha256:<hex digest>` entries) are owner keys; accounts log in with
+`POST /api/v1/auth/login` and send the session token or an API key they created. Send `Authorization: Bearer <token>` or `X-API-Key: <token>`. Secrets
+are compared in constant time. Roles: owner / `admin` (see every tenant, manage accounts) / `user` (own bots only).
 
 **Data honesty** – responses carry `meta.source` / `as_of` / `age_seconds` where it applies. Missing
 values are `null`, never invented, and endpoints list their known limitations.
@@ -100,9 +101,18 @@ values are `null`, never invented, and endpoints list their known limitations.
 | `PATCH/DELETE /api/v1/bots/{id}/users/{username}` | change level / expiry / mute, revoke |
 | `GET/POST /api/v1/bots/{id}/rules`, `DELETE .../rules/{rule_id}` | alert rules (`consensus_signal`, `early_entry`) |
 
+### Accounts and admin (phase 5) - see `docs/deployment.md`
+
+| Method & path | Purpose |
+|---|---|
+| `POST /api/v1/auth/login` | public; `{username, password}` -> session token (shown once) |
+| `GET /api/v1/auth/me` / `POST .../logout` / `POST .../password` | who am I / revoke this token / change password (ends my sessions) |
+| `GET/POST /api/v1/auth/tokens`, `DELETE .../tokens/{id}` | my API keys (secret shown once) |
+| `GET/POST /api/v1/admin/users`, `PATCH/DELETE .../users/{id}` | accounts: create, role, disable, reset password, delete (admin only) |
+| `GET /api/v1/admin/stats`, `GET /api/v1/admin/audit` | counts and schema state / audit log (admin only) |
+
 `chain` is optional for wallets known on exactly one chain; an address known on several returns `422 ambiguous_chain`.
 
-Planned (later phases, same rules): `/users`, `/auth/*`, `/admin/*`.
 
 ## Examples
 

@@ -80,8 +80,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},bp:{list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
-const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["bots","🤖 Bots"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ad:{loaded:false,me:null,staff:false,users:[],stats:null,audit:[],tokens:[],newToken:"",err:""},bp:{list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
+const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["bots","🤖 Bots"],["admin","🛡 Admin"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
 const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
@@ -313,6 +313,7 @@ function addrHint(){
 
 /* ---------------- Wallet Intelligence, Early Entries, Smart-money timeline ---------------- */
 async function v1(path,opts){
+ opts=opts||{};opts.headers={...authHeader(),...(opts.headers||{})};
  const r=await fetch(path,opts);let d=null;try{d=await r.json()}catch(e){}
  if(!r.ok||(d&&d.error)){throw new Error((d&&d.error&&d.error.message)||(d&&d.detail)||("HTTP "+r.status))}
  return d}
@@ -551,10 +552,48 @@ function renderBots(){
   detail=users+rules}
  return form+list+detail}
 
+
+const tokenKey="fomo_token";
+const authHeader=()=>{const t=sessionStorage.getItem(tokenKey);return t?{Authorization:"Bearer "+t}:{}};
+async function loadAdmin(){
+ const a=state.ad;a.err="";
+ try{
+  a.me=(await v1("/api/v1/auth/me")).data;
+  a.staff=["owner","admin"].includes(a.me.role);
+  if(a.staff){
+   const [u,st,au]=await Promise.all([v1("/api/v1/admin/users"),v1("/api/v1/admin/stats"),v1("/api/v1/admin/audit?limit=15")]);
+   a.users=u.data;a.stats=st.data;a.audit=au.data}
+  if(a.me.account){a.tokens=(await v1("/api/v1/auth/tokens")).data}}
+ catch(e){a.err=String(e.message||e);a.me=null}
+ a.loaded=true;if(state.tab==="admin")render(true)}
+async function adminAction(fn,okMsg){
+ try{const r=await fn();if(okMsg)toast(okMsg);return loadAdmin().then(()=>r)}catch(e){toast(String(e.message||e))}}
+function renderAdmin(){
+ const a=state.ad;
+ if(!a.loaded)return`<div class="empty">Loading…</div>`;
+ const loginBox=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Account</h3>
+  ${a.me&&a.me.account?`<div>Signed in as <b>${esc(a.me.account.username)}</b> (${esc(a.me.role)}) <button class="seg" data-adlogout="1">Log out</button></div>`:`<div class="m" style="font-size:12px;margin-bottom:6px">${a.me?`Using the local owner access (${esc(a.me.via)}).`:esc(a.err||"Not signed in.")}</div>
+  <div class="sub"><input id="adun" placeholder="Username" autocomplete="username"><input id="adpw" type="password" placeholder="Password" autocomplete="current-password"><button class="seg" data-adlogin="1" style="padding:6px 14px;cursor:pointer">Log in</button></div>`}</div>`;
+ if(!a.me)return loginBox;
+ let html=loginBox;
+ if(a.me.account){
+  html+=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">My API keys</h3>
+   <div class="sub"><input id="adtname" placeholder="Key name"><button class="seg" data-adtoken="1" style="padding:6px 14px;cursor:pointer">Create key</button></div>
+   ${a.newToken?`<div class="empty" style="text-align:left"><b>Copy it now, it is shown once:</b> <code>${esc(a.newToken)}</code></div>`:""}
+   ${(a.tokens||[]).length?`<div class="wrap"><table><thead><tr><th class="l">Name</th><th class="l">Kind</th><th class="l">Last used</th><th></th></tr></thead><tbody>${a.tokens.map(t=>`<tr><td class="l">${esc(t.name||"")}</td><td class="l">${t.kind}</td><td class="l m">${t.last_used_at?ago(t.last_used_at):"never"}</td><td><button class="seg" data-adtdel="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table></div>`:""}</div>`}
+ if(a.staff){
+  const st=a.stats;
+  html+=`<div class="cards">${[["Accounts",st.users],["Admins",st.admins],["Bots",st.bots+" ("+st.bots_enabled+" on)"],["Bot users",st.bot_users],["Alert rules",st.alert_rules],["Wallets",st.wallets],["Signals",st.signals],["Schema",st.schema.up_to_date?"up to date":"migration needed"]].map(([k,v])=>`<div class="card"><div class="k">${k}</div><div class="v">${esc(String(v))}</div></div>`).join("")}</div>`;
+  html+=`<div class="card" style="margin:12px 0"><h3 style="margin:0 0 8px">Accounts</h3>
+   <div class="sub"><input id="adnu" placeholder="New username"><input id="adnp" type="password" placeholder="Password (10+ chars)" autocomplete="new-password"><select id="adnr"><option>user</option><option>admin</option></select><button class="seg" data-adnew="1" style="padding:6px 14px;cursor:pointer">Create account</button></div>
+   <div class="wrap"><table><thead><tr><th class="l">User</th><th class="l">Role</th><th class="l">State</th><th class="l">Last login</th><th></th></tr></thead><tbody>${a.users.map(u=>`<tr><td class="l"><b>${esc(u.username)}</b></td><td class="l">${["user","admin"].map(r=>`<button class="seg ${u.role===r?"on":""}" data-adrole="${u.id}|${r}">${r}</button>`).join("")}</td><td class="l ${u.disabled?"down":"up"}">${u.disabled?"disabled":"active"}</td><td class="l m">${u.last_login_at?ago(u.last_login_at):"never"}</td><td><button class="seg" data-adtoggle="${u.id}|${u.disabled?0:1}">${u.disabled?"Enable":"Disable"}</button> <button class="seg" data-adpw="${u.id}">Reset password</button> <button class="seg" data-addel="${u.id}">Delete</button></td></tr>`).join("")}</tbody></table></div></div>`;
+  html+=`<div class="card"><h3 style="margin:0 0 8px">Audit log (latest 15)</h3><div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Who</th><th class="l">What</th><th class="l">Target</th><th class="l">From</th></tr></thead><tbody>${a.audit.map(e=>`<tr><td class="l m">${ago(e.at)}</td><td class="l">${esc(e.actor)}</td><td class="l">${esc(e.action)}</td><td class="l m">${esc(e.target||"")} ${esc(e.detail||"")}</td><td class="l m">${esc(e.ip||"")}</td></tr>`).join("")}</tbody></table></div></div>`}
+ return html}
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
- const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,bots:renderBots,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,bots:renderBots,admin:renderAdmin,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
  if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline()}}
  const st=state.data.status,tg=state.data.tg;
@@ -573,7 +612,7 @@ async function load(){
 
 document.addEventListener("click",async e=>{
  const t=e.target;
- const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();if(state.tab==="bots")loadBots();return}
+ const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();if(state.tab==="bots")loadBots();if(state.tab==="admin")loadAdmin();return}
  const ch=t.closest("[data-chain]");if(ch){state.chain=ch.dataset.chain;return render()}
  const sub=t.closest("[data-sub]");if(sub){state.sub=sub.dataset.sub;return render()}
  const win=t.closest("[data-win]");if(win){state.window=+win.dataset.win;return load()}
@@ -595,6 +634,15 @@ document.addEventListener("click",async e=>{
  const ws=t.closest("[data-wsort]");if(ws){state.w.sort=ws.dataset.wsort;return loadWalletList()}
  if(t.closest("[data-moretrades]"))return moreTrades();
  if(t.closest("[data-btrun]"))return runBacktest();
+ if(t.closest("[data-adlogin]")){const un=$("#adun").value,pw=$("#adpw").value;$("#adpw").value="";return(async()=>{try{const r=await v1("/api/v1/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:un,password:pw})});sessionStorage.setItem(tokenKey,r.data.token);toast("Signed in");state.ad.newToken="";await loadAdmin()}catch(e){toast(String(e.message||e))}})()}
+ if(t.closest("[data-adlogout]"))return(async()=>{try{await v1("/api/v1/auth/logout",{method:"POST"})}catch(e){}sessionStorage.removeItem(tokenKey);state.ad.newToken="";await loadAdmin()})();
+ if(t.closest("[data-adtoken]")){const n=$("#adtname").value;return adminAction(async()=>{const r=await v1("/api/v1/auth/tokens",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:n})});state.ad.newToken=r.data.token},"Key created")}
+ const adtd=t.closest("[data-adtdel]");if(adtd)return adminAction(()=>v1(`/api/v1/auth/tokens/${adtd.dataset.adtdel}`,{method:"DELETE"}),"Key revoked");
+ if(t.closest("[data-adnew]")){const b={username:$("#adnu").value,password:$("#adnp").value,role:$("#adnr").value};$("#adnp").value="";return adminAction(()=>v1("/api/v1/admin/users",post(b)),"Account created")}
+ const adr=t.closest("[data-adrole]");if(adr){const[i,r]=adr.dataset.adrole.split("|");return adminAction(()=>v1(`/api/v1/admin/users/${i}`,post({role:r},"PATCH")))}
+ const adt=t.closest("[data-adtoggle]");if(adt){const[i,d]=adt.dataset.adtoggle.split("|");return adminAction(()=>v1(`/api/v1/admin/users/${i}`,post({disabled:d==="1"},"PATCH")))}
+ const adp=t.closest("[data-adpw]");if(adp){const pw=prompt("New password (10+ characters). The user's sessions end.");if(!pw)return;return adminAction(()=>v1(`/api/v1/admin/users/${adp.dataset.adpw}`,post({password:pw},"PATCH")),"Password reset")}
+ const add=t.closest("[data-addel]");if(add){if(!confirm("Delete this account?"))return;return adminAction(()=>v1(`/api/v1/admin/users/${add.dataset.addel}`,{method:"DELETE"}),"Account deleted")}
  const bpa=t.closest("[data-bpadd]");if(bpa){const n=$("#bpname").value.trim(),k=$("#bptoken").value.trim();$("#bptoken").value="";return botAction(()=>v1("/api/v1/bots",post({name:n,token:k})),"Bot added: it starts within ~20 seconds")}
  const bps=t.closest("[data-bpsel]");if(bps&&!t.closest("button")){state.bp.sel=+bps.dataset.bpsel;return loadBots()}
  const bpt=t.closest("[data-bptoggle]");if(bpt){const[i,on]=bpt.dataset.bptoggle.split("|");return botAction(()=>v1(`/api/v1/bots/${i}`,post({enabled:on==="1"},"PATCH")))}

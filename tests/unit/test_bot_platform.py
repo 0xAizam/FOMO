@@ -245,7 +245,7 @@ async def make_hub(factory, monkeypatch, users):
 async def test_hub_whitelist_levels_expiry_and_empty_list_is_closed(factory, monkeypatch):
     hub, chat, bot = await make_hub(factory, monkeypatch, {
         "boss_user": ("admin", None), "trader_one": ("trader", None), "viewer_one": ("viewer", None),
-        "soon_gone": ("viewer", NOW + timedelta(seconds=30)),
+        "soon_gone": ("viewer", NOW + timedelta(minutes=30)),
     })
     assert "private" in (await chat.say("stranger_x", "/start")).lower()
     assert "Registered" in await chat.say("boss_user", "/start") and "/setlevel" in chat.replies[-1]
