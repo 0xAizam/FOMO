@@ -35,6 +35,12 @@ Create rules in the dashboard, with `POST /api/v1/bots/{id}/rules`, or in Telegr
 * expired, muted and not-yet-registered users are skipped; a rule can target everyone on the bot or one user;
 * an event is recorded as delivered only after Telegram accepted it: failures are retried next pass, successes are never repeated.
 
+## Admin buttons
+Bot admins get three extra buttons under the chat: **👥 Users**, **➕ Add user** and **➖ Remove user**. *Users* lists everyone with a ❌ button per person (asks "Remove X?" first) and a ➕ button; *Add user* asks for the @username or numeric id and the next message adds it (`/cancel` stops). The same actions exist as `/adduser`, `/removeuser`, `/users`. Normal users never see the buttons, a forged button press is refused ("Admins only"), and admins cannot be removed from the buttons.
+
+## People who are not on the list
+Any message from someone who is not allowed - a command, a button, free text, an unknown command - gets: *"This bot is private and you are not on the access list. To get access, send a message to @contact on Telegram."* The contact is `TELEGRAM_ACCESS_CONTACT` (blank = the line is left out). Extra bots use the same setting; a user whose access expired is told that it expired. People who ARE allowed are never answered to free text.
+
 ## Per-bot settings, alert kinds, history and retries (round 2)
 `PATCH /api/v1/bots/{id}/settings` (dashboard **Alert settings**): `networks`, `alert_types`, `min_score`, `min_liquidity_usd`, `min_volume_usd`, `max_risk_score`,
 `alerts_paused`. They filter every alert of the bot; an event whose value is unknown never satisfies a threshold you set.

@@ -128,7 +128,7 @@ class PlatformBotHub(TelegramHub):
         entry = self._find(username, user_id)
         if entry and not self._active(entry):
             return "⌛ Your access to this bot has expired. Ask the bot owner to renew it."
-        return "⛔ This bot is private."
+        return super().denied_message(username, user_id)
 
     async def authorize(self, message: Any) -> bool:
         entry = self._find(message.from_user.username if message.from_user else None,

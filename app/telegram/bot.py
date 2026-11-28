@@ -56,7 +56,8 @@ ADMIN_HELP = (
     "\n\n<b>Admin</b>\n"
     "/adduser @username — allow someone (they then send /start to this bot)\n"
     "/removeuser @username — revoke access and stop their alerts\n"
-    "/users — who has access"
+    "/users — who has access, with ❌ buttons to remove and ➕ to add\n"
+    "Tip: the 👥 Users · ➕ Add user · ➖ Remove user buttons under the chat do the same without typing commands."
 )
 USER_RE = re.compile(r"^(?:[a-z0-9_]{5,32}|\d{5,15})$")
 
@@ -79,6 +80,7 @@ class TelegramHub:
         # Users added through the bot (/adduser). Users listed in .env are admins.
         self.dynamic_users: set[str] = set()
         self.names: dict[int, str] = {}  # chat id -> username/id that registered it
+        self._pending_add: set[int] = set()  # admin chats that tapped "Add user" and now owe us a username
         self._bot = None
         self._dispatcher = None
         self._warned_no_chats = False
@@ -137,7 +139,12 @@ class TelegramHub:
     admin_removal_hint = "⛔ That user is an admin set in .env; edit TELEGRAM_ALLOWED_USERS to remove them."
 
     def denied_message(self, username: str | None, user_id: int | None) -> str:
-        return "⛔ This bot is private."
+        """What someone NOT on the access list is told; names who to contact when TELEGRAM_ACCESS_CONTACT is set."""
+        contact = (self.settings.telegram_access_contact or "").strip().lstrip("@")
+        text = "⛔ This bot is private and you are not on the access list."
+        if contact:
+            text += f"\n\nTo get access, send a message to @{escape_html(contact)} on Telegram."
+        return text
 
     async def authorize(self, message: Any) -> bool:
         """Extra per-command check after the allow-list (levels). The single-bot hub allows everything."""
@@ -220,7 +227,14 @@ class TelegramHub:
     def build_dispatcher(self):
         from aiogram import Dispatcher, F, Router
         from aiogram.filters import Command, CommandObject
-        from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup
+        from aiogram.types import (
+            CallbackQuery,
+            InlineKeyboardButton,
+            InlineKeyboardMarkup,
+            KeyboardButton,
+            Message,
+            ReplyKeyboardMarkup,
+        )
 
         router = Router()
         keyboard = ReplyKeyboardMarkup(
@@ -230,6 +244,16 @@ class TelegramHub:
             ],
             resize_keyboard=True,
         )
+
+        admin_keyboard = ReplyKeyboardMarkup(
+            keyboard=[*keyboard.keyboard, [KeyboardButton(text="👥 Users"), KeyboardButton(text="➕ Add user"), KeyboardButton(text="➖ Remove user")]],
+            resize_keyboard=True,
+        )
+
+        def keyboard_for(message: Message):
+            who = message.from_user
+            admin = bool(who) and self.is_admin(message.chat.id, who.username, who.id)
+            return admin_keyboard if admin else keyboard
 
         def chain_arg(command: CommandObject | None) -> str | None:
             arg = (command.args or "").strip().lower() if command else ""
@@ -259,7 +283,7 @@ class TelegramHub:
             await self._save_chats()
             greeting = "✅ Registered — new alerts will be pushed here.\n\n" if new else "👋 Welcome back.\n\n"
             admin = self.is_admin(message.chat.id, who.username, who.id)
-            await message.answer(greeting + HELP + (ADMIN_HELP if admin else "") + self.extra_help(admin), reply_markup=keyboard)
+            await message.answer(greeting + HELP + (ADMIN_HELP if admin else "") + self.extra_help(admin), reply_markup=keyboard_for(message))
 
         async def admin_guard(message: Message) -> bool:
             if not await guard(message):
@@ -270,47 +294,32 @@ class TelegramHub:
                 return False
             return True
 
-        @router.message(Command("adduser"))
-        async def adduser(message: Message, command: CommandObject) -> None:
-            if not await admin_guard(message):
-                return
-            target = normalize_user(command.args)
+        async def do_add(raw: str) -> str:
+            target = normalize_user(raw)
             if not USER_RE.match(target):
-                await message.answer("Usage: <code>/adduser @username</code> (or a numeric Telegram id)")
-                return
+                return "❌ That is not a valid Telegram @username (5-32 letters, digits, _) or numeric id."
             if target in self.allowed_users or target in self.dynamic_users:
-                await message.answer(f"ℹ️ {escape_html(target)} already has access.")
-                return
+                return f"ℹ️ {escape_html(target)} already has access."
             self.dynamic_users.add(target)
             await self._save_chats()
-            await message.answer(
-                f"✅ <b>{escape_html(target)}</b> added.\n"
-                "Ask them to open this bot in a private chat and send /start - then they get the alerts."
-            )
+            return (f"✅ <b>{escape_html(target)}</b> added.\n"
+                    "Ask them to open this bot in a private chat and send /start - then they get the alerts.")
 
-        @router.message(Command("removeuser"))
-        async def removeuser(message: Message, command: CommandObject) -> None:
-            if not await admin_guard(message):
-                return
-            target = normalize_user(command.args)
+        async def do_remove(raw: str) -> str:
+            target = normalize_user(raw)
             if target in self.allowed_users:
-                await message.answer(self.admin_removal_hint)
-                return
+                return self.admin_removal_hint
             if target not in self.dynamic_users:
-                await message.answer(f"ℹ️ {escape_html(target or '?')} is not in the list. See /users.")
-                return
+                return f"ℹ️ {escape_html(target or '?')} is not in the list. See /users."
             self.dynamic_users.discard(target)
             for chat in [c for c, n in self.names.items() if n == target]:
                 self.chats.discard(chat)
                 self.muted.discard(chat)
                 self.names.pop(chat, None)
             await self._save_chats()
-            await message.answer(f"✅ <b>{escape_html(target)}</b> removed and will no longer receive alerts.")
+            return f"✅ <b>{escape_html(target)}</b> removed and will no longer receive alerts."
 
-        @router.message(Command("users"))
-        async def users(message: Message) -> None:
-            if not await admin_guard(message):
-                return
+        def users_panel():
             registered = set(self.names.values())
             lines = ["<b>👥 Access list</b>"]
             for name in sorted(self.allowed_users):
@@ -319,12 +328,98 @@ class TelegramHub:
             for name in sorted(self.dynamic_users):
                 state = "✅ registered" if name in registered else "⏳ waiting for /start"
                 lines.append(f"• {escape_html(name)} — {state}")
-            await message.answer("\n".join(lines))
+            rows = [[InlineKeyboardButton(text=f"❌ Remove {name}", callback_data=f"rmu:{name}")] for name in sorted(self.dynamic_users)[:25]]
+            rows.append([InlineKeyboardButton(text="➕ Add user", callback_data="addu")])
+            return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+        ADD_PROMPT = ("➕ Send the <b>@username</b> (or numeric Telegram id) of the person to allow.\n"
+                      "Send /cancel to stop.")
+
+        @router.message(Command("adduser"))
+        async def adduser(message: Message, command: CommandObject) -> None:
+            if not await admin_guard(message):
+                return
+            if not USER_RE.match(normalize_user(command.args)):
+                await message.answer("Usage: <code>/adduser @username</code> (or a numeric Telegram id)")
+                return
+            await message.answer(await do_add(command.args or ""))
+
+        @router.message(Command("removeuser"))
+        async def removeuser(message: Message, command: CommandObject) -> None:
+            if not await admin_guard(message):
+                return
+            await message.answer(await do_remove(command.args or ""))
+
+        @router.message(Command("users"))
+        @router.message(F.text.in_({"👥 Users", "➖ Remove user"}))
+        async def users(message: Message) -> None:
+            if not await admin_guard(message):
+                return
+            text, markup = users_panel()
+            await message.answer(text, reply_markup=markup)
+
+        @router.message(F.text == "➕ Add user")
+        async def add_user_button(message: Message) -> None:
+            if not await admin_guard(message):
+                return
+            self._pending_add.add(message.chat.id)
+            await message.answer(ADD_PROMPT)
+
+        @router.message(Command("cancel"))
+        async def cancel(message: Message) -> None:
+            if await guard(message):
+                self._pending_add.discard(message.chat.id)
+                await message.answer("Cancelled.")
+
+        def callback_admin(query: CallbackQuery) -> bool:
+            who, msg = query.from_user, query.message
+            return bool(msg) and self.is_allowed(msg.chat.id, who.username, who.id) and self.is_admin(msg.chat.id, who.username, who.id)
+
+        @router.callback_query(F.data == "addu")
+        async def add_user_inline(query: CallbackQuery) -> None:
+            if not callback_admin(query):
+                await query.answer("Admins only.", show_alert=True)
+                return
+            self._pending_add.add(query.message.chat.id)
+            await query.answer()
+            await query.message.answer(ADD_PROMPT)
+
+        @router.callback_query(F.data.startswith("rmu:"))
+        async def remove_ask(query: CallbackQuery) -> None:
+            if not callback_admin(query):
+                await query.answer("Admins only.", show_alert=True)
+                return
+            name = query.data[4:]
+            confirm = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✅ Yes, remove", callback_data=f"rmy:{name}"),
+                InlineKeyboardButton(text="✖ Cancel", callback_data="rmn"),
+            ]])
+            await query.message.edit_text(f"Remove <b>{escape_html(name)}</b> and stop their alerts?", reply_markup=confirm)
+            await query.answer()
+
+        @router.callback_query(F.data.startswith("rmy:"))
+        async def remove_confirmed(query: CallbackQuery) -> None:
+            if not callback_admin(query):
+                await query.answer("Admins only.", show_alert=True)
+                return
+            result = await do_remove(query.data[4:])
+            text, markup = users_panel()
+            await query.message.edit_text(result + "\n\n" + text, reply_markup=markup)
+            await query.answer("Done")
+
+        @router.callback_query(F.data == "rmn")
+        async def remove_cancelled(query: CallbackQuery) -> None:
+            if not callback_admin(query):
+                await query.answer("Admins only.", show_alert=True)
+                return
+            text, markup = users_panel()
+            await query.message.edit_text(text, reply_markup=markup)
+            await query.answer("Cancelled")
 
         @router.message(Command("help"))
         async def help_(message: Message) -> None:
             if await guard(message):
-                await message.answer(HELP, reply_markup=keyboard)
+                await message.answer(HELP, reply_markup=keyboard_for(message))
 
         @router.message(Command("hot"))
         @router.message(F.text == "🔥 Hot")
@@ -662,6 +757,19 @@ class TelegramHub:
                 await message.answer("🔔 Push alerts on.")
 
         self.extra_routes(router, guard, admin_guard)
+
+        @router.message()
+        async def anything_else(message: Message) -> None:
+            """Any other message (free text, unknown command, sticker ...) from someone who is not allowed gets the warning too."""
+            who = message.from_user
+            if who is None:
+                return
+            if not self.is_allowed(message.chat.id, who.username, who.id):
+                await message.answer(self.denied_message(who.username, who.id))
+            elif message.chat.id in self._pending_add and self.is_admin(message.chat.id, who.username, who.id) and message.text:
+                self._pending_add.discard(message.chat.id)          # the admin tapped "Add user" and this is the username
+                await message.answer(await do_add(message.text))
+
         dispatcher = Dispatcher()
         dispatcher.include_router(router)
         return dispatcher

@@ -110,6 +110,7 @@ Put them in your local **`.env`** (git-ignored). A missing key only disables its
 | `GMGN_API_KEY` | trending, hot searches, **smart money**, holders, security, candles — the core data | free: <https://gmgn.ai/ai> |
 | `TELEGRAM_BOT_TOKEN` | the main Telegram bot | [@BotFather](https://t.me/BotFather) → `/newbot` |
 | `TELEGRAM_ALLOWED_USERS` | who may use the main bot (your username, no `@`) — **always set it** | your own username |
+| `TELEGRAM_ACCESS_CONTACT` | the Telegram username people who are not on the list are told to message (no `@`) | your own username |
 | `ANTHROPIC_API_KEY` | the optional AI layer | <https://console.anthropic.com> |
 | `BOT_ENCRYPTION_KEY` | optional Fernet key for bot tokens added in the dashboard (otherwise `.runtime/bot_secret.key` is created) | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `API_AUTH_KEYS` | owner API keys for remote access (plain or `sha256:<digest>`) | you choose them |
@@ -130,7 +131,7 @@ GeckoTerminal and DexScreener need **no** key.
 | `/chart <contract> [5m\|15m\|1h]` | candlestick charts plus a plain trend read |
 | `/wallet <address> [chain]`, `/track`, `/untrack` | wallet PnL, win rate, early-entry score; follow a wallet |
 | `/watch <contract>`, `/unwatch`, `/watchlist`, `/signals` | watchlist and dump-then-pump signals |
-| `/adduser @name`, `/removeuser @name`, `/users` *(admins)* | manage who may use the bot |
+| `/adduser @name`, `/removeuser @name`, `/users` *(admins)* | manage who may use the bot — admins also get **👥 Users / ➕ Add user / ➖ Remove user** buttons under the chat (no typing) |
 | `/mute`, `/unmute` | pause pushes |
 
 **More bots (dashboard → 🤖 Bots)** — add as many bots as you like. Tokens are verified with Telegram and stored **encrypted**; each bot has its own whitelist
@@ -346,6 +347,7 @@ You are responsible for your own decisions.
 | متغیر | کاربرد | از کجا |
 |---|---|---|
 | `GMGN_API_KEY` | ترند، اسمارت مانی، هولدرها، امنیت، کندل — داده اصلی | رایگان: <https://gmgn.ai/ai> |
+| `TELEGRAM_ACCESS_CONTACT` | یوزرنیمی که به افراد خارج از لیست گفته می‌شود برای دسترسی به آن پیام بدهند (بدون `@`) | یوزرنیم خودتان |
 | `TELEGRAM_BOT_TOKEN` | ربات اصلی تلگرام | [@BotFather](https://t.me/BotFather) ← `/newbot` |
 | `TELEGRAM_ALLOWED_USERS` | چه کسانی از ربات اصلی استفاده کنند (**حتماً بگذارید**) | یوزرنیم خودتان بدون `@` |
 | `ANTHROPIC_API_KEY` | لایهٔ AI (اختیاری) | <https://console.anthropic.com> |

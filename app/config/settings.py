@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     telegram_chat_id: str | None = None
     # Comma-separated Telegram usernames allowed to use the bot (without @). Empty = owner chat only.
     telegram_allowed_users: str = ""
+    telegram_access_contact: str = ""  # Telegram username people are told to message to get access (no @)
     fomo_base_url: str = "https://fomo.family/"
     crawl_url: str = "https://fomoapi.io/"
     crawl_leaderboard_window: str = "24h"
