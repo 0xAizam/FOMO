@@ -191,6 +191,184 @@ class SmartMoneyTrade(Base):
     )
 
 
+class Wallet(Base):
+    """A wallet we follow: discovered through smart-money trades or tracked by the user."""
+
+    __tablename__ = "wallets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    address: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str | None] = mapped_column(String(255))
+    tags: Mapped[list | None] = mapped_column(JSON)
+    source: Mapped[str] = mapped_column(String(20), default="smartmoney")
+    tracked: Mapped[bool] = mapped_column(default=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_trade_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    funded_by: Mapped[str | None] = mapped_column(String(120))
+    created_on_chain_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_profits_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_stats_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_activity_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_holdings_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    history_newest_ts: Mapped[int | None]
+    history_oldest_ts: Mapped[int | None]
+    history_complete: Mapped[bool] = mapped_column(default=False)
+    activity_cursor: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (
+        UniqueConstraint("chain", "address", name="uq_wallets_chain_address"),
+        Index("ix_wallets_tracked", "tracked"),
+        Index("ix_wallets_last_seen", "last_seen_at"),
+    )
+
+
+class WalletTrade(Base):
+    """One on-chain wallet event from the provider activity feed (permanent history)."""
+
+    __tablename__ = "wallet_trades"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trade_key: Mapped[str] = mapped_column(String(500), unique=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    side: Mapped[str] = mapped_column(String(20))  # buy | sell | transfer_in | transfer_out
+    token_amount: Mapped[Decimal | None] = mapped_column(Numeric(40, 12))
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    usd_value: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    fee_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    counterparty: Mapped[str | None] = mapped_column(String(120))
+    tx_hash: Mapped[str | None] = mapped_column(String(200))
+    launchpad: Mapped[str | None] = mapped_column(String(60))
+    source: Mapped[str] = mapped_column(String(20), default="gmgn_activity")
+    traded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        Index("ix_wt_wallet_time", "chain", "wallet", "traded_at"),
+        Index("ix_wt_token_time", "chain", "token_address", "traded_at"),
+    )
+
+
+class WalletSnapshot(Base):
+    """Provider-reported performance of a wallet at a point in time (time series)."""
+
+    __tablename__ = "wallet_snapshots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period: Mapped[str] = mapped_column(String(8))  # 1d | 7d | 30d | all
+    source: Mapped[str] = mapped_column(String(20))  # gmgn_profits | gmgn_stats
+    realized_profit_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    realized_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    unrealized_profit_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    total_profit_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    total_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    buys: Mapped[int | None]
+    sells: Mapped[int | None]
+    win_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 6))
+    token_count: Mapped[int | None]
+    avg_holding_seconds: Mapped[int | None]
+    raw: Mapped[dict | None] = mapped_column(JSON)
+    __table_args__ = (
+        UniqueConstraint("chain", "wallet", "period", "source", "captured_at", name="uq_wallet_snapshot"),
+        Index("ix_ws_wallet_period_time", "chain", "wallet", "period", "captured_at"),
+    )
+
+
+class WalletPosition(Base):
+    """Latest provider-reported position per (wallet, token): balance, cost, realized/unrealized PnL."""
+
+    __tablename__ = "wallet_positions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    balance: Mapped[Decimal | None] = mapped_column(Numeric(40, 12))
+    usd_value: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    bought_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    sold_income_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    realized_profit_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    unrealized_profit_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    total_profit_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    buys: Mapped[int | None]
+    sells: Mapped[int | None]
+    start_holding_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_holding_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (
+        UniqueConstraint("chain", "wallet", "token_address", name="uq_wallet_position"),
+        Index("ix_wp_wallet", "chain", "wallet"),
+    )
+
+
+class TokenMeta(Base):
+    """Facts about a token that do not change (creation time) or change slowly."""
+
+    __tablename__ = "token_meta"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    address: Mapped[str] = mapped_column(String(120))
+    symbol: Mapped[str | None] = mapped_column(String(100))
+    name: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("chain", "address", name="uq_token_meta"),)
+
+
+class EarlyEntry(Base):
+    """A wallet buying a young token (kind=entry) or selling one (kind=exit) and what happened next."""
+
+    __tablename__ = "early_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # entry | exit
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    delay_seconds: Mapped[int | None]
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    usd_size: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    price_1h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    price_6h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    price_24h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    max_price_after: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    min_price_after: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    evaluated_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | partial | complete
+    score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (
+        UniqueConstraint("kind", "chain", "wallet", "token_address", "event_at", name="uq_early_entry"),
+        Index("ix_ee_wallet", "chain", "wallet", "event_at"),
+        Index("ix_ee_token", "chain", "token_address"),
+        Index("ix_ee_status", "status"),
+    )
+
+
+class WalletPerformance(Base):
+    """Computed performance of a wallet per window, one row per day (history of the metrics)."""
+
+    __tablename__ = "wallet_performance"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    window: Mapped[str] = mapped_column(String(8))  # 24h | 7d | 30d | 90d | all
+    computed_on: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD (UTC)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reliability: Mapped[str] = mapped_column(String(15))  # complete | partial | insufficient
+    metrics: Mapped[dict] = mapped_column(JSON)
+    coverage: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (
+        UniqueConstraint("chain", "wallet", "window", "computed_on", name="uq_wallet_performance_day"),
+        Index("ix_wperf_wallet", "chain", "wallet", "window", "computed_at"),
+    )
+
+
 class FeedSnapshot(Base):
     """Latest computed feed (e.g. hot tokens) shared between worker and API."""
 

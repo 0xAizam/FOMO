@@ -525,6 +525,56 @@ class GmgnClient:
         rows = data.get("activity", data.get("activities", data.get("list", data))) if isinstance(data, dict) else data
         return [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
 
+    # ---- wallet intelligence (paged / batch helpers) ----
+
+    async def portfolio_profits(self, chain: str, wallets: list[str], period: str = "all") -> list[dict]:
+        """Batch profit/loss for up to 100 wallets. Periods: 1d, 7d, 30d, all."""
+        if not wallets:
+            return []
+        args = ["portfolio", "profits", "--chain", chain, "--period", period]
+        for wallet in wallets[:100]:
+            args.extend(["--wallet", wallet])
+        payload = await self.raw(*args)
+        rows = payload.get("list") if isinstance(payload, dict) else None
+        if rows is None:
+            rows = self._unwrap_list(payload)
+        return [row for row in rows if isinstance(row, dict)]
+
+    async def portfolio_stats_one(self, chain: str, wallet: str, period: str = "30d") -> dict:
+        """Trading statistics of ONE wallet (a multi-wallet call only answers for one of them)."""
+        payload = await self.raw("portfolio", "stats", "--chain", chain, "--wallet", wallet, "--period", period)
+        data = payload.get("data", payload) if isinstance(payload, dict) else {}
+        return data if isinstance(data, dict) else {}
+
+    async def portfolio_activity_page(
+        self, chain: str, wallet: str, cursor: str | None = None, limit: int = 50,
+        types: tuple[str, ...] = ("buy", "sell", "transferIn", "transferOut"),
+    ) -> tuple[list[dict], str | None]:
+        """One page (about 20 rows, newest first) of wallet activity and the cursor of the next, older page."""
+        args = ["portfolio", "activity", "--chain", chain, "--wallet", wallet, "--limit", str(limit)]
+        for kind in types:
+            args.extend(["--type", kind])
+        if cursor:
+            args.extend(["--cursor", cursor])
+        payload = await self.raw(*args)
+        data = payload.get("data", payload) if isinstance(payload, dict) else {}
+        rows = data.get("activities") or data.get("activity") or data.get("list") or []
+        nxt = data.get("next") or data.get("cursor") or data.get("next_page_token") or None
+        return [r for r in rows if isinstance(r, dict)], (str(nxt) if nxt else None)
+
+    async def portfolio_holdings_page(
+        self, chain: str, wallet: str, cursor: str | None = None, limit: int = 50,
+    ) -> tuple[list[dict], str | None]:
+        args = ["portfolio", "holdings", "--chain", chain, "--wallet", wallet, "--limit", str(limit),
+                "--hide-airdrop", "false"]
+        if cursor:
+            args.extend(["--cursor", cursor])
+        payload = await self.raw(*args)
+        data = payload.get("data", payload) if isinstance(payload, dict) else {}
+        rows = data.get("list") or data.get("holdings") or []
+        nxt = data.get("next") or data.get("cursor") or None
+        return [r for r in rows if isinstance(r, dict)], (str(nxt) if nxt else None)
+
     async def portfolio_created_tokens(self, chain: str, wallet: str) -> list[dict]:
         payload = await self.raw("portfolio", "created-tokens", "--chain", chain, "--wallet", wallet)
         data = payload.get("data", payload) if isinstance(payload, dict) else {}

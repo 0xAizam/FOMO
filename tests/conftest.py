@@ -4,6 +4,7 @@ import os
 # imports the settings or creates the engine (environment variables beat the .env file).
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./.pytest-fomo.db"
 os.environ["AUTO_MIGRATE"] = "true"
+os.environ["MIGRATION_BACKUP"] = "false"  # the throwaway test database needs no backups
 
 import pytest  # noqa: E402
 

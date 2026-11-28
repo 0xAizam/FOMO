@@ -55,8 +55,24 @@ values are `null`, never invented, and endpoints list their known limitations.
 | `POST /api/v1/watchlists/items` | add a token (`address`, `chain=auto|sol|bsc|…`, `symbol`, `note`) |
 | `DELETE /api/v1/watchlists/items/{chain}/{address}` | remove a token |
 
-Planned (later phases, same rules): `/wallets`, `/wallets/{address}/performance|history|trades`,
-`/tokens/{address}/lifecycle|consensus`, `/early-entries`, `/clusters`, `/signals`, `/signals/backtest`,
+### Wallet Intelligence (phase 1) - see `docs/wallet_intelligence.md`
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/v1/wallets` | known wallets with provider-reported PnL. Filters: `chain`, `tracked`, `q`, `min_total_profit_usd`; sort: `total_profit`, `realized_30d`, `roi_30d`, `last_trade`, `first_seen` |
+| `POST /api/v1/wallets/tracked?address=&chain=` | track a wallet (synced in depth by the worker) |
+| `DELETE /api/v1/wallets/tracked/{chain}/{address}` | stop tracking (history is kept) |
+| `GET /api/v1/wallets/{address}` | profile: provider snapshots, computed windows (24h/7d/30d/90d/all), unrealized, positions, early-entry summary, limitations |
+| `GET /api/v1/wallets/{address}/performance?window=` | one window's metrics + `reliability`/`warnings`; `window=all` adds the PnL curve, per-token table and open positions |
+| `GET /api/v1/wallets/{address}/history?kind=provider\|computed&period=` | stored snapshots over time |
+| `GET /api/v1/wallets/{address}/trades` | stored trades (`token`, `side`, `since`, `until`) |
+| `GET /api/v1/wallets/{address}/early-entries` | the wallet's entries/exits and Early Entry Score |
+| `GET /api/v1/early-entries` | all early entries (`kind=entry\|exit`, `chain`, `wallet`, `token`, `status`, `min_score`) |
+| `GET /api/v1/tokens/{address}/smart-money-timeline?window=` | buyers/sellers/flows/new entrants/exits per time bucket |
+
+`chain` is optional for wallets known on exactly one chain; an address known on several returns `422 ambiguous_chain`.
+
+Planned (later phases, same rules): `/tokens/{address}/lifecycle|consensus`, `/clusters`, `/signals`, `/signals/backtest`,
 `/bots`, `/bots/{id}/users`, `/users`.
 
 ## Examples

@@ -240,10 +240,20 @@ DexScreener boosts ────────────────────�
 `scripts/run_worker.py` collects, scores, stores and alerts (a lock allows only one worker).
 `app/api/main.py` serves the dashboard. `scripts/app.py` starts both and opens the window.
 
+## Wallet Intelligence (phase 1)
+
+A **👛 Wallets** tab, an **⏱ Early Entries** tab, a smart-money timeline in the Inspector and `/wallet <address> [chain]`,
+`/track`, `/untrack` in Telegram. Per wallet: provider-reported PnL (1d/7d/30d/all, win rate, holding time) next to PnL
+**computed from stored trades** (FIFO lots, partial sells, fees) for 24h / 7d / 30d / 90d / all: realized and unrealized PnL,
+gross profit/loss, win rate, max drawdown, average hold, best/worst token, per-token entry/exit prices, a PnL curve and the
+full trade history. Every result carries a `reliability` (complete / partial / insufficient) and plain-language warnings:
+sells without a recorded purchase are excluded, history gaps are shown, and **no wallet is called profitable from trading
+volume**. Early Entry detection judges a wallet's first buy of a young token only with prices after the entry
+(no look-ahead). Methodology and limits: [`docs/wallet_intelligence.md`](docs/wallet_intelligence.md).
+
 ## Roadmap
 
-Phase 1a (done): migration repair, permanent history, versioned API. Next: wallet intelligence (PnL, win rate, drawdown,
-snapshots, early entries, smart-money timeline), then consensus / wallet clusters / lifecycle / extended risk, signal
+Phase 1a and Phase 1 (wallet intelligence) are done. Next: consensus / wallet clusters / lifecycle / extended risk, signal
 backtesting, multi-user Telegram bots, accounts and an admin panel. Each phase ships with tests and docs; nothing
 healthy is removed.
 

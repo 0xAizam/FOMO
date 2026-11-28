@@ -153,6 +153,49 @@ def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _usd(value: Any) -> str:
+    return "—" if value is None else money(value)
+
+
+def format_wallet(profile: dict[str, Any]) -> str:
+    """Telegram summary of a wallet profile (the /api/v1/wallets/{address} payload)."""
+    wallet = profile["wallet"]
+    prov = profile["provider"]
+    comp = profile["computed"]["windows"]
+    allw, w30 = comp["all"], comp["30d"]
+    name = escape(wallet.get("name") or short(wallet["address"]))
+    lines = [f"👛 <b>{name}</b> <i>{escape(wallet['chain'])}</i>" + (" ⭐ tracked" if wallet.get("tracked") else "")]
+    lines.append(f"<code>{escape(wallet['address'])}</code>")
+    if "all" in prov and "gmgn_profits" in prov["all"]:
+        a = prov["all"]["gmgn_profits"]
+        roi = f" · ROI {a['roi']:.0%}" if a.get("roi") is not None else ""
+        lines.append(f"<b>Provider (GMGN, all-time)</b>: total {_usd(a.get('total_profit_usd'))}, realized "
+                     f"{_usd(a.get('realized_profit_usd'))}{roi} · {a.get('buys')} buys / {a.get('sells')} sells")
+    if "30d" in prov and "gmgn_stats" in prov["30d"]:
+        s = prov["30d"]["gmgn_stats"]
+        if s.get("win_rate") is not None:
+            lines.append(f"30d win rate {float(s['win_rate']):.0%} over {s.get('token_count')} tokens")
+    lines.append(
+        f"<b>Computed</b> (all stored trades): realized {_usd(allw['realized_pnl_usd'])} · win rate "
+        f"{'—' if allw['win_rate'] is None else format(allw['win_rate'], '.0%')} · max drawdown {_usd(allw['max_drawdown_usd'])}"
+    )
+    lines.append(f"30d: realized {_usd(w30['realized_pnl_usd'])} on {w30['trades_total']} trades · reliability <b>{allw['reliability']}</b>"
+                 f" · assessment <b>{escape(allw['assessment'].replace('_', ' '))}</b>")
+    un = profile["computed"]["unrealized"]
+    if un["pnl_usd"] is not None:
+        lines.append(f"Unrealized {_usd(un['pnl_usd'])} on {un['open_positions']} open positions"
+                     + ("" if un["complete"] else " (some tokens unpriced)"))
+    early = profile.get("early_entries") or {}
+    if early.get("score") is not None:
+        lines.append(f"🚀 Early Entry Score <b>{early['score']:.0f}</b> ({early['entries_scored']} scored entries, "
+                     f"{early['exits_before_dump']} exits before a dump)")
+    notes = [n for n in allw.get("warnings", [])][:3]
+    if notes:
+        lines.append("ℹ️ " + escape(" · ".join(notes)))
+    lines.append("<i>PnL is computed from stored trades; sells without a known purchase are excluded.</i>")
+    return "\n".join(lines)[:4000]
+
+
 ORIGIN_LABEL = {"bought": "bought", "received": "received", "pool": "pool/LP", "unknown": "?"}
 VERDICT_ICON = {"danger": "🔴", "caution": "🟡", "clear": "🟢"}
 

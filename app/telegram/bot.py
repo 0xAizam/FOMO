@@ -24,6 +24,7 @@ from app.telegram.formatter import (
     format_hot_list,
     format_inspection,
     format_smart_list,
+    format_wallet,
     format_wallets,
     money,
     short,
@@ -42,6 +43,7 @@ HELP = (
     "/feed — latest smart-money trades\n"
     "/alerts — recent alerts\n"
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
+    "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
     "/signals — recent watchlist dump-then-pump signals\n"
     "/chart &lt;contract&gt; [5m|15m|1h] — candlestick charts + trend read\n"
     "/watch &lt;contract&gt; — add any token to your watchlist · /unwatch &lt;contract&gt;\n"
@@ -471,6 +473,80 @@ class TelegramHub:
             ]
             lines += [format_alert_row(a) for a in rows] or ["No signals yet."]
             await message.answer("\n".join(lines))
+
+        async def wallet_target(command: CommandObject | None) -> tuple[str, str | None] | None:
+            parts = ((command.args if command else "") or "").split()
+            if not parts or len(parts[0]) < 20:
+                return None
+            chain = parts[1].lower() if len(parts) > 1 else None
+            return parts[0], chain if chain in CHAINS else None
+
+        @router.message(Command("wallet"))
+        async def wallet_cmd(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            target = await wallet_target(command)
+            if not target:
+                await message.answer("Usage: <code>/wallet &lt;address&gt; [chain]</code>")
+                return
+            from app.services import early_entries as ee_service
+            from app.services import wallet_intel as wi_service
+
+            address, chain = target
+            async with self._session_factory() as session:
+                try:
+                    resolved = await wi_service.resolve_wallet_chain(session, address, chain)
+                except wi_service.AmbiguousWallet as exc:
+                    await message.answer(f"ℹ️ {escape_html(str(exc))}")
+                    return
+                except LookupError:
+                    await message.answer("Unknown wallet. Send <code>/track &lt;address&gt; &lt;chain&gt;</code> to follow it.")
+                    return
+                wallet = await wi_service.get_wallet(session, resolved, address)
+                report = await wi_service.compute_performance(session, wallet, persist=False)
+                profile = {
+                    "wallet": wi_service.wallet_dict(wallet),
+                    "provider": await wi_service.provider_snapshots(session, wallet.chain, wallet.address),
+                    "computed": {k: report[k] for k in ("windows", "unrealized", "coverage")},
+                    "early_entries": await ee_service.wallet_entry_summary(session, wallet.chain, wallet.address),
+                }
+            await message.answer(format_wallet(profile))
+
+        @router.message(Command("track"))
+        async def track_cmd(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            target = await wallet_target(command)
+            if not target or not target[1]:
+                await message.answer("Usage: <code>/track &lt;address&gt; &lt;chain&gt;</code> (chain: sol, bsc, base, eth, robinhood)")
+                return
+            from app.services import wallet_intel as wi_service
+
+            if target[1] not in self.settings.gmgn_chain_list:
+                await message.answer(f"❌ {escape_html(target[1])} has no wallet data in the configured providers.")
+                return
+            async with self._session_factory() as session:
+                await wi_service.set_tracked(session, target[1], target[0], True)
+            await message.answer("⭐ Tracking started. Trades, PnL snapshots and positions sync within a few minutes; "
+                                 f"then send <code>/wallet {escape_html(target[0])} {escape_html(target[1])}</code>.")
+
+        @router.message(Command("untrack"))
+        async def untrack_cmd(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            target = await wallet_target(command)
+            if not target or not target[1]:
+                await message.answer("Usage: <code>/untrack &lt;address&gt; &lt;chain&gt;</code>")
+                return
+            from app.services import wallet_intel as wi_service
+
+            async with self._session_factory() as session:
+                wallet = await wi_service.get_wallet(session, target[1], target[0])
+                if wallet is None:
+                    await message.answer("ℹ️ That wallet is not known.")
+                    return
+                await wi_service.set_tracked(session, target[1], target[0], False)
+            await message.answer("✅ Stopped tracking (stored history is kept).")
 
         @router.message(Command("watch"))
         async def watch(message: Message, command: CommandObject) -> None:

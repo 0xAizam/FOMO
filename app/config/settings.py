@@ -79,6 +79,15 @@ class Settings(BaseSettings):
     gmgn_holdings_limit: int = Field(default=50, ge=1, le=200)
     gmgn_market_row_limit: int = Field(default=30, ge=1, le=100)
     gmgn_default_chain: str = "sol"
+    # Wallet intelligence: which wallets are synced and how much GMGN budget it may use.
+    wallet_intel_enabled: bool = True
+    wallet_sync_budget: int = Field(default=4, ge=1, le=30)         # GMGN requests per worker pass
+    wallet_top_active: int = Field(default=20, ge=0, le=200)        # busiest smart wallets synced in depth
+    wallet_activity_pages: int = Field(default=3, ge=1, le=20)      # activity pages per wallet per pass
+    wallet_profits_interval_hours: float = Field(default=6, ge=0.5)  # provider PnL snapshots (tracked/top)
+    wallet_registry_profits_hours: float = Field(default=24, ge=1)   # same, for every other known wallet
+    early_entry_window_hours: float = Field(default=24, gt=0, le=168)
+    early_entry_budget: int = Field(default=3, ge=1, le=20)          # GMGN requests per pass for early entries
     # Watchlist signals: a red candle of at least `dump` % followed by a green candle of at
     # least `pump` % (open -> close) on any of the listed timeframes.
     watch_signals_enabled: bool = True
@@ -133,6 +142,8 @@ class Settings(BaseSettings):
     safety_cache_minutes: int = Field(default=30, ge=1)
     # Run Alembic migrations automatically at startup (API, worker, scripts).
     auto_migrate: bool = True
+    # Copy a SQLite database to backups/ before a migration touches it (recommended).
+    migration_backup: bool = True
     # API v1 access: comma-separated keys ("sha256:<hex>" digests also accepted). Empty = only
     # local (loopback) requests are accepted; set keys before exposing the API anywhere else.
     api_auth_keys: str = ""

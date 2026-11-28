@@ -1,5 +1,12 @@
 """Versioned REST API (/api/v1). The older un-versioned routes keep working unchanged."""
 
-from app.api.v1.routes import router
+from fastapi import APIRouter
+
+from app.api.v1.routes import router as core_router
+from app.api.v1.wallets import router as wallets_router
+
+router = APIRouter()
+router.include_router(core_router)
+router.include_router(wallets_router)
 
 __all__ = ["router"]

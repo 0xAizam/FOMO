@@ -16,6 +16,7 @@ from app.monitoring.deduplication import RedisDeduplicator  # noqa: E402
 from app.providers.factory import create_provider  # noqa: E402
 from app.providers.gmgn import GmgnClient  # noqa: E402
 from app.providers.public_markets import PublicMarkets  # noqa: E402
+from app.services import early_entries  # noqa: E402
 from app.services.alert_service import AlertService  # noqa: E402
 from app.services.discovery import refresh_discovery  # noqa: E402
 from app.services.emerging_service import find_emerging_traders  # noqa: E402
@@ -24,6 +25,7 @@ from app.services.gmgn_service import enrich_wallets  # noqa: E402
 from app.services.ingestion_service import IngestionService  # noqa: E402
 from app.services.onchain_service import scan_wallets  # noqa: E402
 from app.services.smart_money import refresh_smart_money  # noqa: E402
+from app.services.wallet_intel import WalletSync, compute_performance  # noqa: E402
 from app.services.watch_signals import SignalScanner  # noqa: E402
 from app.services.watchlist_service import refresh_watchlist  # noqa: E402
 from app.telegram.bot import TelegramHub  # noqa: E402
@@ -82,7 +84,10 @@ async def run() -> None:
     last_discovery = 0.0
     last_watchlist = 0.0
     last_signals = 0.0
+    last_wallets = 0.0
+    last_performance = 0.0
     scanner = SignalScanner()
+    wallet_sync = WalletSync()
     last_fomo_site = 0.0
     try:
         while True:
@@ -168,6 +173,30 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("watch-signal scan failed; skipping this window")
                         last_signals = time.monotonic()
+                    if settings.wallet_intel_enabled and time.monotonic() - last_wallets >= 20:
+                        try:
+                            wres = await wallet_sync.run_pass(session, settings, gmgn_client)
+                            eres = await early_entries.run_pass(session, settings, gmgn_client)
+                            if wres["requests"] or eres["requests"] or eres["created"]:
+                                LOGGER.info(
+                                    "Wallet intel: %s requests, %s wallets, %s new trades | early entries: %s new, %s updated",
+                                    wres["requests"], wres["wallets"], wres["trades"], eres["created"], eres["updated"],
+                                )
+                        except Exception:
+                            LOGGER.exception("wallet intelligence pass failed; skipping this window")
+                        last_wallets = time.monotonic()
+                    if settings.wallet_intel_enabled and time.monotonic() - last_performance >= 1800:
+                        try:
+                            from sqlalchemy import select as _select
+
+                            from app.database.models import Wallet as _Wallet
+
+                            tracked = (await session.scalars(_select(_Wallet).where(_Wallet.tracked.is_(True)))).all()
+                            for tracked_wallet in tracked:
+                                await compute_performance(session, tracked_wallet)  # one stored row per window per day
+                        except Exception:
+                            LOGGER.exception("wallet performance snapshot failed; skipping this window")
+                        last_performance = time.monotonic()
                     # Commit immediately: alerts and trades must reach the API
                     # without waiting for the multi-minute on-chain scan that
                     # follows in the same loop iteration.

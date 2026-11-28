@@ -162,6 +162,7 @@ async def ensure_schema(database_url: str | None = None, backup: bool = True) ->
     url = database_url or settings.database_url
     if not settings.auto_migrate and database_url is None:
         return {"changed": False, "skipped": True}
+    backup = backup and settings.migration_backup
     if sqlite_path(url) is None and url.startswith("sqlite"):
         raise ValueError("in-memory SQLite cannot be migrated; use a file database")
     return await asyncio.to_thread(_upgrade_sync, url, backup, ROOT / ".runtime")

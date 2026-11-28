@@ -41,7 +41,7 @@ class Env:
 
     def use(self, settings: Settings) -> None:
         for target in ("app.api.v1.common.get_settings", "app.api.v1.routes.get_settings",
-                       "app.services.smart_money.get_settings"):
+                       "app.api.v1.wallets.get_settings", "app.services.smart_money.get_settings"):
             self.monkeypatch.setattr(target, lambda s=settings: s)
 
     def run(self, coroutine):

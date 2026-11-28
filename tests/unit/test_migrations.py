@@ -65,7 +65,7 @@ async def test_running_it_again_is_a_no_op(tmp_path):
     assert status["up_to_date"] and status["current"] == head_revision()
 
 
-async def test_a_legacy_database_created_by_create_all_is_upgraded_without_losing_data(tmp_path):
+async def test_a_legacy_database_created_by_create_all_is_upgraded_without_losing_data(tmp_path, monkeypatch):
     """Exactly what existing users have: tables from create_all, no (or an old) alembic_version."""
     path = tmp_path / "legacy.db"
     engine = create_async_engine(url(path))
@@ -79,6 +79,10 @@ async def test_a_legacy_database_created_by_create_all_is_upgraded_without_losin
     con.commit()
     con.close()
 
+    from app.config.settings import Settings
+
+    monkeypatch.setattr("app.database.migrate.get_settings", lambda: Settings(
+        _env_file=None, database_url=url(path), migration_backup=True))
     result = await ensure_schema(url(path))
     assert result["changed"] and result["backup"]  # a copy was made before touching the data
     con = sqlite3.connect(path)
@@ -150,3 +154,18 @@ def test_sqlite_path_parsing():
 async def test_memory_database_is_refused_loudly():
     with pytest.raises(ValueError):
         await ensure_schema("sqlite+aiosqlite:///:memory:")
+
+
+async def test_backups_can_be_switched_off(tmp_path, monkeypatch):
+    from app.config.settings import Settings
+
+    path = tmp_path / "nobackup.db"
+    engine = create_async_engine(url(path))
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    await engine.dispose()
+    monkeypatch.setattr("app.database.migrate.get_settings", lambda: Settings(
+        _env_file=None, database_url=url(path), migration_backup=False))
+    result = await ensure_schema(url(path))
+    assert result["changed"] and result["backup"] is None
+    assert not (tmp_path / "backups").exists()

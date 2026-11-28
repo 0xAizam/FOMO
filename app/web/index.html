@@ -80,8 +80,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
-const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
+const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
 const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
@@ -206,7 +206,7 @@ async function runInspect(addr,chain){
  try{const r=await fetch(`/token/inspect?address=${encodeURIComponent(I.q)}&chain=${I.chain}`);
   const d=await r.json();if(!r.ok)throw new Error(d.detail||("HTTP "+r.status));I.report=d}
  catch(e){I.error=String(e.message||e)}
- I.loading=false;I.chart=null;render();if(I.report)loadChart(I.chartRes||"5m")}
+ I.loading=false;I.chart=null;state.tl.data=null;render();if(I.report){loadChart(I.chartRes||"5m");loadTimeline(state.tl.win)}}
 
 async function loadChart(res){
  const I=state.insp,r=I.report;if(!r)return;I.chartRes=res||I.chartRes;I.chartLoading=true;I.chartErr="";drawChart();
@@ -295,6 +295,7 @@ function renderInspect(){
   ${reasons.length?reasons.map(x=>`<div class="${v.level==="clear"?"reason":"flag"}">${v.level==="clear"?"•":"⚠"} ${esc(x)}</div>`).join(""):'<div class="reason">No red flags raised by the checks.</div>'}
   <div style="margin-top:8px">${sec}</div></div>
  <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">📈 Chart</h3><div id="chartbox"></div></div>
+ <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">🧠 Smart-money timeline</h3><div id="tlbox"></div></div>
  <div class="cards">${card("Holders",r.holder_count==null?"—":Number(r.holder_count).toLocaleString())}${card("Price",r.price_usd==null?"—":"$"+Number(r.price_usd).toPrecision(4))}${card("Δ 5m / 1h",pct(r.change?.["5m"])+" / "+pct(r.change?.["1h"]))}
   ${card("Mkt cap",money(r.market_cap_usd))}${card("Liquidity",money(r.liquidity_usd))}${card("Volume 24h",money(r.volume_24h_usd))}
   ${m?card("Top 10 hold",pc(m.top10_pct),m.top10_pct>=.5?"down":"")+card("Bought (market)",pc(m.bought_pct),"up")+card("Received (transfer)",pc(m.received_pct),m.received_pct>=.2?"down":"")+card("Bundlers hold",pc(m.bundler_pct),m.bundler_pct>=.2?"down":"")+card("Biggest linked cluster",pc(m.largest_cluster_pct)+" · "+m.largest_cluster_wallets+" wallets",m.largest_cluster_pct>=.2?"down":"")+card("Bubblemap risk",h.risk.score+"/100",h.risk.level==="danger"?"down":h.risk.level==="caution"?"":"up"):""}</div>
@@ -310,12 +311,184 @@ function renderInspect(){
 function addrHint(){
  return isAddr(state.q)?`<div class="card" style="margin-bottom:12px;border-color:var(--blue)">🔍 <b>Contract address detected.</b> The lists only show tokens the radar already found. <button class="btn" data-inspect-q="1">Inspect this contract</button> <button class="btn" data-watch-q="1">☆ Add to watchlist</button></div>`:""}
 
+/* ---------------- Wallet Intelligence, Early Entries, Smart-money timeline ---------------- */
+async function v1(path,opts){
+ const r=await fetch(path,opts);let d=null;try{d=await r.json()}catch(e){}
+ if(!r.ok||(d&&d.error)){throw new Error((d&&d.error&&d.error.message)||(d&&d.detail)||("HTTP "+r.status))}
+ return d}
+const usd=v=>v==null?"—":(v<0?"-":"")+money(Math.abs(v));
+const pnlCls=v=>v==null?"m":v>0?"up":v<0?"down":"m";
+const pctv=v=>v==null?"—":(v*100).toFixed(Math.abs(v)<1?1:0)+"%";
+function dur(s){if(s==null)return"—";if(s<90)return s+"s";if(s<5400)return Math.round(s/60)+"m";if(s<172800)return(s/3600).toFixed(1)+"h";return(s/86400).toFixed(1)+"d"}
+const REL_COL={complete:"var(--green)",partial:"var(--amber)",insufficient:"var(--red)"};
+const ASSESS={profitable:["profitable","var(--green)"],unprofitable:["unprofitable","var(--red)"],mixed:["mixed","var(--amber)"],insufficient_data:["not enough data","var(--mute)"]};
+const relChip=r=>`<span class="chip" style="background:${REL_COL[r]}22;color:${REL_COL[r]}">${esc(r)}</span>`;
+
+async function loadWalletList(){
+ const w=state.w;w.listErr="";
+ try{const c=state.chain!=="all"?"&chain="+state.chain:"";
+  const d=await v1(`/api/v1/wallets?limit=100&sort=${w.sort}${c}${w.q?"&q="+encodeURIComponent(w.q):""}`);w.list=d.data;w.meta=d.meta}
+ catch(e){w.listErr=String(e.message||e)}
+ if(state.tab==="wallets"&&!w.sel)render(true)}
+
+async function openWallet(chain,address){
+ const w=state.w;w.sel={chain,address};w.loading=true;w.err="";w.detail=w.perf=w.early=null;w.trades=[];w.tradesTotal=0;state.tab="wallets";render();
+ const base=`/api/v1/wallets/${encodeURIComponent(address)}`,q=`chain=${chain}`;
+ try{
+  const [prof,perf,early,trades]=await Promise.all([v1(`${base}?${q}`),v1(`${base}/performance?${q}&window=all`),v1(`${base}/early-entries?${q}&limit=50`),v1(`${base}/trades?${q}&limit=50`)]);
+  w.detail=prof.data;w.perf=perf.data;w.early=early;w.trades=trades.data;w.tradesTotal=trades.meta.pagination.total;
+ }catch(e){w.err=String(e.message||e)}
+ w.loading=false;render()}
+
+async function moreTrades(){
+ const w=state.w;if(!w.sel)return;
+ try{const d=await v1(`/api/v1/wallets/${encodeURIComponent(w.sel.address)}/trades?chain=${w.sel.chain}&limit=50&offset=${w.trades.length}`);w.trades=w.trades.concat(d.data);render(true)}catch(e){toast(String(e.message||e))}}
+
+async function toggleTrack(chain,address,on){
+ try{if(on)await v1(`/api/v1/wallets/tracked?chain=${chain}&address=${encodeURIComponent(address)}`,{method:"POST"});
+  else await v1(`/api/v1/wallets/tracked/${chain}/${encodeURIComponent(address)}`,{method:"DELETE"});
+  toast(on?"Tracking: the worker syncs trades, PnL and positions within minutes":"Stopped tracking (stored history is kept)");
+  if(state.w.sel)return openWallet(chain,address);loadWalletList()}catch(e){toast(String(e.message||e))}}
+
+function walletList(){
+ const w=state.w;
+ const cols=[["total_profit","Total profit (all)"],["realized_30d","Realized 30d"],["roi_30d","ROI 30d"],["last_trade","Last trade"],["first_seen","First seen"]];
+ const bar=`<div class="sub"><input type="search" id="wq" style="min-width:min(300px,100%)" placeholder="wallet address or name" value="${esc(w.q)}"><div class="seg">${cols.map(([k,l])=>`<button data-wsort="${k}" class="${w.sort===k?"on":""}">${l}</button>`).join("")}</div>
+  <span class="m" style="font-size:12px">Provider-reported PnL (GMGN). Open a wallet for the computed performance. Track a wallet to sync its full trade history.</span></div>`;
+ if(w.listErr)return bar+`<div class="empty down">${esc(w.listErr)}</div>`;
+ if(!w.list.length)return bar+`<div class="empty">No wallets yet. The worker registers smart-money wallets automatically after the first smart-money cycle; or paste an address above and track it via the API.</div>`;
+ return bar+`<div class="wrap"><table><thead><tr><th class="l">Wallet</th><th class="l">Chain</th><th>Total profit (all)</th><th>Realized 30d</th><th>ROI 30d</th><th>Buys / sells (all)</th><th>Last trade</th><th class="l">Tracked</th></tr></thead><tbody>${w.list.map(x=>{
+  const a=x.provider.all,m=x.provider["30d"];
+  return`<tr class="row" data-wopen="${esc(x.chain)}|${esc(x.address)}"><td class="l"><code>${esc(x.name||short(x.address))}</code>${x.tags&&x.tags.length?` <span class="m" style="font-size:11px">${esc(x.tags.slice(0,2).join(", "))}</span>`:""}</td>
+   <td class="l">${EMOJI[x.chain]||""} ${esc(x.chain)}</td><td class="${pnlCls(a?.total_profit_usd)}">${usd(a?.total_profit_usd)}</td><td class="${pnlCls(m?.realized_profit_usd)}">${usd(m?.realized_profit_usd)}</td>
+   <td class="${pnlCls(m?.roi)}">${pctv(m?.roi)}</td><td>${a?`${a.buys??"—"} / ${a.sells??"—"}`:"—"}</td><td class="m">${ago(x.last_trade_at)}</td>
+   <td class="l"><button class="star ${x.tracked?"on":""}" data-wtrack="${esc(x.chain)}|${esc(x.address)}|${x.tracked?0:1}" title="${x.tracked?"Stop tracking":"Track: sync full history"}">${x.tracked?"★":"☆"}</button></td></tr>`}).join("")}</tbody></table></div>
+  <div class="m" style="font-size:12px;margin-top:6px">${w.meta?`${w.meta.pagination.returned} of ${w.meta.pagination.total} wallets · `:""}wallets without provider data are listed last</div>`}
+
+function pnlCurve(curve){
+ if(!curve||curve.length<2)return`<div class="m">Not enough realised sells for a curve yet.</div>`;
+ const W=900,H=200,pl=8,pr=70,pt=10,pb=22,xs=curve.map(p=>p.t),ys=curve.map(p=>p.pnl);
+ const x0=Math.min(...xs),x1=Math.max(...xs)||1,lo=Math.min(0,...ys),hi=Math.max(0,...ys),pad=(hi-lo)*.08||1;
+ const X=t=>pl+(t-x0)/((x1-x0)||1)*(W-pl-pr),Y=v=>pt+(hi+pad-v)/((hi-lo)+2*pad)*(H-pt-pb);
+ const path=curve.map((p,i)=>`${i?"L":"M"}${X(p.t).toFixed(1)} ${Y(p.pnl).toFixed(1)}`).join(" ");
+ const last=ys[ys.length-1],col=last>=0?"#3ecf8e":"#ff5c5c";
+ return`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#0e131c;border-radius:8px"><line x1="${pl}" x2="${W-pr}" y1="${Y(0)}" y2="${Y(0)}" stroke="#2a3348" stroke-dasharray="3 3"/>
+  <path d="${path} L${X(x1).toFixed(1)} ${Y(0)} L${X(x0).toFixed(1)} ${Y(0)} Z" fill="${col}" opacity=".12"/><path d="${path}" fill="none" stroke="${col}" stroke-width="2"/>
+  <text x="${W-pr+6}" y="${Y(last)+4}" fill="${col}" font-size="12" font-weight="700">${usd(last)}</text><text x="${pl}" y="${H-6}" fill="#8b95a9" font-size="11">${new Date(x0*1000).toISOString().slice(0,10)}</text><text x="${W-pr-60}" y="${H-6}" fill="#8b95a9" font-size="11">${new Date(x1*1000).toISOString().slice(0,10)}</text></svg>`}
+
+function walletDetail(){
+ const w=state.w,back=`<div class="sub"><button class="btn" data-wback="1">← All wallets</button></div>`;
+ if(w.loading)return back+`<div class="empty">Loading wallet…</div>`;
+ if(w.err)return back+`<div class="empty down">${esc(w.err)}</div>`;
+ const d=w.detail,perf=w.perf;if(!d)return back;
+ const wl=d.wallet,syn=wl.sync,prov=d.provider,win=d.computed.windows,all=win.all;
+ const rows=(label,fn)=>`<tr><td class="l m">${label}</td>${["1d","7d","30d","all"].map(p=>`<td>${fn(prov[p])}</td>`).join("")}</tr>`;
+ const pv=(p,s)=>p&&p[s]?p[s]:null;
+ const provTable=`<div class="wrap"><table><thead><tr><th class="l">Provider-reported (GMGN)</th><th>1d</th><th>7d</th><th>30d</th><th>all</th></tr></thead><tbody>
+  ${rows("Realized profit",p=>{const v=pv(p,"gmgn_profits");return`<span class="${pnlCls(v?.realized_profit_usd)}">${usd(v?.realized_profit_usd)}</span>`})}
+  ${rows("Unrealized",p=>{const v=pv(p,"gmgn_profits");return`<span class="${pnlCls(v?.unrealized_profit_usd)}">${usd(v?.unrealized_profit_usd)}</span>`})}
+  ${rows("Total profit",p=>{const v=pv(p,"gmgn_profits");return`<b class="${pnlCls(v?.total_profit_usd)}">${usd(v?.total_profit_usd)}</b>`})}
+  ${rows("ROI (realized / cost)",p=>pctv(pv(p,"gmgn_profits")?.roi))}
+  ${rows("Buys / sells",p=>{const v=pv(p,"gmgn_profits");return v?`${v.buys??"—"} / ${v.sells??"—"}`:"—"})}
+  ${rows("Win rate (tokens)",p=>pctv(pv(p,"gmgn_stats")?.win_rate))}
+  ${rows("Avg holding",p=>dur(pv(p,"gmgn_stats")?.avg_holding_seconds))}</tbody></table></div>`;
+ const cw=["24h","7d","30d","90d","all"];
+ const crow=(label,fn)=>`<tr><td class="l m">${label}</td>${cw.map(k=>`<td>${fn(win[k])}</td>`).join("")}</tr>`;
+ const compTable=`<div class="wrap"><table><thead><tr><th class="l">Computed from stored trades</th>${cw.map(k=>`<th>${k}</th>`).join("")}</tr></thead><tbody>
+  ${crow("Realized PnL",m=>`<b class="${pnlCls(m.realized_pnl_usd)}">${usd(m.realized_pnl_usd)}</b>`)}${crow("Gross profit",m=>`<span class="up">${usd(m.gross_profit_usd)}</span>`)}${crow("Gross loss",m=>`<span class="down">${usd(-m.gross_loss_usd)}</span>`)}
+  ${crow("ROI",m=>pctv(m.roi))}${crow("Win rate (sells)",m=>pctv(m.win_rate))}${crow("Won / lost sells",m=>`${m.trades_won} / ${m.trades_lost}`)}${crow("Token win rate",m=>pctv(m.token_win_rate))}
+  ${crow("Avg hold",m=>dur(m.avg_hold_seconds))}${crow("Max drawdown (realized)",m=>m.max_drawdown_usd?`${usd(-m.max_drawdown_usd)}${m.max_drawdown_pct_of_peak!=null?` <span class="m">(${pctv(m.max_drawdown_pct_of_peak)})</span>`:""}`:"—")}
+  ${crow("Trades (buys+sells)",m=>m.trades_total)}${crow("Avg buy size",m=>usd(m.avg_buy_size_usd))}${crow("Fees paid",m=>usd(m.fees_paid_usd))}${crow("Tokens closed",m=>m.tokens_closed)}
+  ${crow("Reliability",m=>relChip(m.reliability))}${crow("Assessment",m=>{const a=ASSESS[m.assessment]||[m.assessment,"var(--mute)"];return`<span style="color:${a[1]}">${esc(a[0])}</span>`})}</tbody></table></div>`;
+ const warns=[...new Set(cw.flatMap(k=>win[k].warnings))];
+ const un=d.computed.unrealized,cov=d.computed.coverage;
+ const best=all.best_token,worst=all.worst_token;
+ const tokens=(perf?.tokens||[]).slice(0,30);
+ const ee=d.early_entries;
+ return back+`<div class="card" style="margin-bottom:12px"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><span class="sym" style="font-size:18px">${esc(wl.name||short(wl.address))}</span><span class="chain">${EMOJI[wl.chain]||""} ${esc(wl.chain)}</span>
+  ${(wl.tags||[]).map(t=>`<span class="chip good">${esc(t)}</span>`).join("")}<span class="spacer"></span>
+  <button class="btn" data-wtrack="${esc(wl.chain)}|${esc(wl.address)}|${wl.tracked?0:1}">${wl.tracked?"★ Tracking (stop)":"☆ Track this wallet"}</button>
+  <a href="https://gmgn.ai/${esc(wl.chain)}/address/${esc(wl.address)}" target="_blank" rel="noopener">GMGN↗</a></div>
+  <p><code>${esc(wl.address)}</code> <button class="btn" data-copy="${esc(wl.address)}">copy</button></p>
+  <div class="m" style="font-size:12px">Stored trades: ${cov.trades_used} · history ${syn.history_from?`from ${esc(String(syn.history_from).slice(0,10))}`:"not synced yet"} · ${syn.history_complete?'<span class="up">complete</span>':'<span style="color:var(--amber)">may not reach the first trade</span>'}
+   · activity synced ${ago(syn.activity_at)} · funded by ${wl.funded_by?`<code>${esc(short(wl.funded_by))}</code>`:"unknown"}${wl.tracked?"":' · <i>not tracked: only the latest provider numbers and feed trades are updated</i>'}</div></div>
+ ${warns.length?`<div class="card" style="margin-bottom:12px;border-color:var(--amber)"><b style="color:var(--amber)">Data notes</b>${warns.map(x=>`<div class="flag" style="color:var(--amber)">• ${esc(x)}</div>`).join("")}</div>`:""}
+ <div class="cards">
+  <div class="card"><div class="k">Realized PnL (all, computed)</div><div class="v ${pnlCls(all.realized_pnl_usd)}">${usd(all.realized_pnl_usd)}</div></div>
+  <div class="card"><div class="k">Unrealized (open positions)</div><div class="v ${pnlCls(un.pnl_usd)}">${un.pnl_usd==null?"—":usd(un.pnl_usd)}</div><div class="m" style="font-size:11px">${un.open_positions} open · ${un.complete?"all priced":"some unpriced"}</div></div>
+  <div class="card"><div class="k">Win rate</div><div class="v">${pctv(all.win_rate)}</div></div>
+  <div class="card"><div class="k">Max drawdown</div><div class="v down">${all.max_drawdown_usd?usd(-all.max_drawdown_usd):"—"}</div></div>
+  <div class="card"><div class="k">Best token</div><div class="v up" style="font-size:15px">${best?esc(best.symbol||short(best.token_address))+" "+usd(best.realized_pnl_usd):"—"}</div></div>
+  <div class="card"><div class="k">Worst token</div><div class="v down" style="font-size:15px">${worst?esc(worst.symbol||short(worst.token_address))+" "+usd(worst.realized_pnl_usd):"—"}</div></div>
+  <div class="card"><div class="k">Early Entry Score</div><div class="v">${ee.score==null?"—":ee.score.toFixed(0)}</div><div class="m" style="font-size:11px">${ee.entries_scored} scored · ${ee.entries_total} entries · ${ee.exits_before_dump} exits before a dump</div></div></div>
+ <h3>Cumulative realized PnL</h3>${pnlCurve(perf?.curve)}
+ <h3>Performance by window</h3>${compTable}<h3>Provider numbers</h3>${provTable}
+ ${d.positions.length?`<h3>Open positions (provider)</h3><div class="wrap"><table><thead><tr><th class="l">Token</th><th>Balance</th><th>Value</th><th>Cost</th><th>Realized</th><th>Unrealized</th><th>Since</th></tr></thead><tbody>${d.positions.map(p=>`<tr><td class="l"><b>${esc(p.symbol||short(p.token_address))}</b> <a href="${gmgn(wl.chain,p.token_address)}" target="_blank" rel="noopener">↗</a></td><td>${p.balance==null?"—":Number(p.balance).toLocaleString(undefined,{maximumFractionDigits:2})}</td><td>${usd(p.usd_value)}</td><td>${usd(p.bought_cost_usd)}</td><td class="${pnlCls(p.realized_profit_usd)}">${usd(p.realized_profit_usd)}</td><td class="${pnlCls(p.unrealized_profit_usd)}">${usd(p.unrealized_profit_usd)}</td><td class="m">${ago(p.start_holding_at)}</td></tr>`).join("")}</tbody></table></div>`:""}
+ ${tokens.length?`<h3>Token activity (computed)</h3><div class="wrap"><table><thead><tr><th class="l">Token</th><th>Buys</th><th>Sells</th><th>Bought</th><th>Sold</th><th>Avg entry</th><th>Avg exit</th><th>Realized</th><th class="l">Status</th></tr></thead><tbody>${tokens.map(t=>`<tr><td class="l"><b>${esc(t.symbol||short(t.token_address))}</b> <a href="${gmgn(wl.chain,t.token_address)}" target="_blank" rel="noopener">↗</a></td><td>${t.buys}</td><td>${t.sells}</td><td>${usd(t.bought_usd)}</td><td>${usd(t.sold_usd)}</td><td>${t.avg_entry_price==null?"—":Number(t.avg_entry_price).toPrecision(4)}</td><td>${t.avg_exit_price==null?"—":Number(t.avg_exit_price).toPrecision(4)}</td><td class="${pnlCls(t.realized_pnl_usd)}">${usd(t.realized_pnl_usd)}</td><td class="l m">${esc(t.status)}</td></tr>`).join("")}</tbody></table></div>`:""}
+ ${w.early&&w.early.data.length?`<h3>Early entries and exits</h3>${earlyTable(w.early.data,false)}`:""}
+ <h3>Trade history <span class="m" style="font-size:12px">(${w.trades.length} of ${w.tradesTotal} stored)</span></h3>
+ ${w.trades.length?`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Side</th><th class="l">Token</th><th>Amount</th><th>Value</th><th>Price</th><th>Fee</th></tr></thead><tbody>${w.trades.map(t=>`<tr><td class="l m">${ago(t.traded_at)}</td><td class="l ${t.side==="buy"?"buy":t.side==="sell"?"sell":"m"}">${esc(t.side.replace("_"," ").toUpperCase())}</td><td class="l"><b>${esc(t.token_symbol||short(t.token_address))}</b></td><td>${t.token_amount==null?"—":Number(t.token_amount).toLocaleString(undefined,{maximumFractionDigits:2})}</td><td>${usd(t.usd_value)}</td><td>${t.price_usd==null?"—":Number(t.price_usd).toPrecision(4)}</td><td class="m">${t.fee_usd?usd(t.fee_usd):"—"}</td></tr>`).join("")}</tbody></table></div>${w.trades.length<w.tradesTotal?`<div style="margin:8px 0"><button class="btn" data-moretrades="1">Load more</button></div>`:""}`:`<div class="empty" style="padding:24px">No trades stored yet. ${wl.tracked?"The worker is syncing this wallet.":"Track the wallet to sync its history."}</div>`}
+ <div class="m" style="font-size:12px;margin-top:12px">${d.limitations.map(x=>"• "+esc(x)).join("<br>")}</div>`}
+
+function earlyTable(rows,showWallet=true){
+ const sc=s=>s==null?'<span class="m">—</span>':`<span class="heat ${heatCls(s)}">${s.toFixed(0)}</span>`;
+ const ret=v=>v==null?'<span class="m">—</span>':`<span class="${v>=0?"up":"down"}">${(v*100).toFixed(0)}%</span>`;
+ return`<div class="wrap"><table><thead><tr>${showWallet?'<th class="l">Wallet</th>':""}<th class="l">Token</th><th class="l">Type</th><th>Delay</th><th>Entry price</th><th>+1h</th><th>+6h</th><th>+24h</th><th>Peak</th><th>Worst drop</th><th>Score</th><th class="l">Status</th></tr></thead><tbody>${rows.map(e=>`<tr class="row" data-wopen="${esc(e.chain)}|${esc(e.wallet)}">${showWallet?`<td class="l"><code>${esc(short(e.wallet))}</code></td>`:""}
+  <td class="l"><b>${esc(e.token_symbol||short(e.token_address))}</b> <a href="${gmgn(e.chain,e.token_address)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">↗</a></td>
+  <td class="l">${e.kind==="exit"?`<span class="chip ${e.label==="exited_before_dump"?"good":""}">${esc((e.label||"exit").replace(/_/g," "))}</span>`:"entry"}</td><td>${e.delay_seconds==null?"—":dur(e.delay_seconds)}</td><td>${e.price_usd==null?"—":Number(e.price_usd).toPrecision(4)}</td>
+  <td>${ret(e.return_1h)}</td><td>${ret(e.return_6h)}</td><td>${ret(e.return_24h)}</td><td>${ret(e.max_gain_after)}</td><td>${ret(e.max_drawdown_after)}</td><td>${sc(e.score)}</td><td class="l m">${esc(e.status)}</td></tr>`).join("")}</tbody></table></div>`}
+
+async function loadEarly(){
+ const s=state.ee;s.err="";
+ try{const d=await v1(`/api/v1/early-entries?limit=100&kind=${s.kind}${s.minScore?"&min_score="+s.minScore:""}${state.chain!=="all"?"&chain="+state.chain:""}`);s.rows=d.data;s.meta=d.meta}catch(e){s.err=String(e.message||e)}
+ s.loaded=true;if(state.tab==="early")render(true)}
+
+function renderEarly(){
+ const s=state.ee;
+ const bar=`<div class="sub"><div class="seg">${[["entry","Early entries"],["exit","Smart exits"]].map(([k,l])=>`<button data-eekind="${k}" class="${s.kind===k?"on":""}">${l}</button>`).join("")}</div>
+  <div class="seg">${[[0,"all scores"],[60,"score ≥ 60"],[80,"score ≥ 80"]].map(([k,l])=>`<button data-eemin="${k}" class="${s.minScore===k?"on":""}">${l}</button>`).join("")}</div>
+  <span class="m" style="font-size:12px">A wallet's first buy of a token within 24h of its creation, judged only with prices after the entry and horizons that have matured.</span></div>`;
+ if(s.err)return bar+`<div class="empty down">${esc(s.err)}</div>`;
+ if(!s.loaded)return bar+`<div class="empty">Loading…</div>`;
+ if(!s.rows.length)return bar+`<div class="empty">No ${s.kind==="entry"?"early entries":"exits"} recorded yet. They appear as the worker finds smart wallets buying young tokens whose creation time is known and as candles mature (up to 24 hours).</div>`;
+ return bar+earlyTable(s.rows)+`<div class="m" style="font-size:12px;margin-top:6px">${s.meta.pagination.returned} of ${s.meta.pagination.total} · ${esc(s.meta.note||"")}</div>`}
+
+async function loadTimeline(win){
+ const t=state.tl,r=state.insp.report;if(!r)return;t.win=win||t.win;t.loading=true;t.err="";drawTimeline();
+ try{const d=await v1(`/api/v1/tokens/${encodeURIComponent(r.address)}/smart-money-timeline?chain=${r.chain}&window=${t.win}`);t.data=d.data}
+ catch(e){t.err=String(e.message||e);t.data=null}
+ t.loading=false;drawTimeline()}
+
+function timelineSvg(b){
+ const W=900,H=170,pl=8,pr=8,pt=8,mid=95,n=b.length,step=(W-pl-pr)/n;
+ const maxB=Math.max(1,...b.map(x=>x.buy_usd)),maxS=Math.max(1,...b.map(x=>x.sell_usd));
+ return`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#0e131c;border-radius:8px"><line x1="${pl}" x2="${W-pr}" y1="${mid}" y2="${mid}" stroke="#2a3348"/>${b.map((x,i)=>{
+  const bh=x.buy_usd/maxB*(mid-pt-4),sh=x.sell_usd/maxS*(H-mid-6),px=pl+i*step+1,w=Math.max(1,step-2);
+  return`<g><rect x="${px}" y="${mid-bh}" width="${w}" height="${bh}" fill="#3ecf8e" opacity="${x.buy_cluster?1:.65}"/><rect x="${px}" y="${mid}" width="${w}" height="${sh}" fill="#ff5c5c" opacity=".7"/>${x.new_buyers.length?`<circle cx="${px+w/2}" cy="${pt+3}" r="3" fill="#f5c451"/>`:""}${x.exits.length?`<circle cx="${px+w/2}" cy="${H-4}" r="3" fill="#a78bfa"/>`:""}<title>${new Date(x.start).toISOString().slice(5,16).replace("T"," ")} UTC · buyers ${x.buyers} (${money(x.buy_usd)}) · sellers ${x.sellers} (${money(x.sell_usd)})${x.new_buyers.length?" · "+x.new_buyers.length+" new":""}${x.exits.length?" · "+x.exits.length+" exits":""}</title></g>`}).join("")}</svg>`}
+
+function drawTimeline(){
+ const box=$("#tlbox");if(!box)return;const t=state.tl;
+ const tabs=["1h","6h","24h","7d","30d"].map(k=>`<button data-tlwin="${k}" class="${t.win===k?"on":""}">${k}</button>`).join("");
+ let body;
+ if(t.loading)body=`<div class="empty" style="padding:24px">Loading…</div>`;
+ else if(t.err)body=`<div class="empty" style="padding:24px">${esc(t.err)}</div>`;
+ else if(!t.data)body="";
+ else{const s=t.data.summary;
+  body=`<div class="cards" style="margin-bottom:8px"><div class="card"><div class="k">Smart buyers / sellers</div><div class="v"><span class="up">${s.unique_buyers}</span> / <span class="down">${s.unique_sellers}</span></div></div>
+   <div class="card"><div class="k">Bought / sold</div><div class="v" style="font-size:16px"><span class="up">${money(s.buy_usd)}</span> / <span class="down">${money(s.sell_usd)}</span></div></div>
+   <div class="card"><div class="k">Net inflow</div><div class="v ${pnlCls(s.net_inflow_usd)}">${usd(s.net_inflow_usd)}</div></div>
+   <div class="card"><div class="k">Net pressure</div><div class="v ${pnlCls(s.net_pressure)}">${s.net_pressure==null?"—":(s.net_pressure*100).toFixed(0)+"%"}</div></div>
+   <div class="card"><div class="k">New entrants / exits</div><div class="v">${s.new_entrants} / ${s.exits}</div></div><div class="card"><div class="k">Buy clusters</div><div class="v">${s.buy_clusters}</div></div></div>
+   ${timelineSvg(t.data.buckets)}<div class="m" style="font-size:12px;margin-top:4px"><span style="color:#3ecf8e">■</span> buying <span style="color:#ff5c5c">■</span> selling <span style="color:#f5c451">●</span> new wallet <span style="color:#a78bfa">●</span> full exit · brighter green = cluster of ≥ ${"3"} wallets · stored history starts ${esc(String(t.data.history_starts_at).slice(0,16).replace("T"," "))} UTC</div>
+   ${t.data.wallet_balance_changes.length?`<div class="wrap" style="margin-top:8px"><table><thead><tr><th class="l">Wallet</th><th>Net flow</th><th>Bought</th><th>Sold</th><th>Trades</th></tr></thead><tbody>${t.data.wallet_balance_changes.slice(0,8).map(c=>`<tr class="row" data-wopen="${esc(t.data.chain)}|${esc(c.wallet)}"><td class="l"><code>${esc(short(c.wallet))}</code></td><td class="${pnlCls(c.net_usd)}">${usd(c.net_usd)}</td><td>${usd(c.bought_usd)}</td><td>${usd(c.sold_usd)}</td><td>${c.trades}</td></tr>`).join("")}</tbody></table></div>`:""}`}
+ box.innerHTML=`<div class="sub"><div class="seg">${tabs}</div></div>${body}`}
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
- const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,alerts:renderAlerts,watch:renderWatch}[state.tab];
- const keepInput=fromLoad&&state.tab==="inspect";
- if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart()}}
+ const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
+ if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline()}}
  const st=state.data.status,tg=state.data.tg;
  const age=a=>a==null?"waiting":a+"s ago";
  const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");
@@ -332,7 +505,7 @@ async function load(){
 
 document.addEventListener("click",async e=>{
  const t=e.target;
- const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;return render()}
+ const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();return}
  const ch=t.closest("[data-chain]");if(ch){state.chain=ch.dataset.chain;return render()}
  const sub=t.closest("[data-sub]");if(sub){state.sub=sub.dataset.sub;return render()}
  const win=t.closest("[data-win]");if(win){state.window=+win.dataset.win;return load()}
@@ -347,6 +520,14 @@ document.addEventListener("click",async e=>{
    fetch("/watchlist/refresh",{method:"POST"}).catch(()=>{});state.data.watch=await get("/watchlist");toast(`${d.symbol||"Token"} (${d.chain}) added to the watchlist`)}catch(e){toast("Could not add: "+(e.message||e))}return}
  if(t.closest("#igo")){const v=$("#iq").value;if(!isAddr(v))return toast("That is not a contract address");return runInspect(v,$("#ichain").value)}
  const rs=t.closest("[data-res]");if(rs){return loadChart(rs.dataset.res)}
+ const tw=t.closest("[data-tlwin]");if(tw)return loadTimeline(tw.dataset.tlwin);
+ const wtk=t.closest("[data-wtrack]");if(wtk){e.stopPropagation();const[c,a,on]=wtk.dataset.wtrack.split("|");return toggleTrack(c,a,on==="1")}
+ const wo=t.closest("[data-wopen]");if(wo){const[c,a]=wo.dataset.wopen.split("|");return openWallet(c,a)}
+ if(t.closest("[data-wback]")){state.w.sel=null;render();return loadWalletList()}
+ const ws=t.closest("[data-wsort]");if(ws){state.w.sort=ws.dataset.wsort;return loadWalletList()}
+ if(t.closest("[data-moretrades]"))return moreTrades();
+ const ek=t.closest("[data-eekind]");if(ek){state.ee.kind=ek.dataset.eekind;state.ee.loaded=false;render(true);return loadEarly()}
+ const em=t.closest("[data-eemin]");if(em){state.ee.minScore=+em.dataset.eemin;state.ee.loaded=false;render(true);return loadEarly()}
  const sl=t.closest("[data-sel]");if(sl&&state.tab==="inspect"){state.insp.sel=sl.dataset.sel;drawBubbles();$("#bsel").innerHTML=selPanel();$("#bsel").scrollIntoView({block:"nearest"});return}
  if(t.closest("[data-addwatch]")){const r=state.insp.report;if(!r)return;
   if(isWatched(r)){await fetch(`/watchlist/${r.chain}/${r.address}`,{method:"DELETE"});toast("Removed")}
@@ -375,6 +556,7 @@ function openDrawer(src,i){
  ${sm?`<h3>Smart money</h3><div class="kv"><div>Smart wallets</div><div>${sm.smart_buyers??"—"}</div><div>KOLs</div><div>${sm.kol_buyers??"—"}</div><div>Bought</div><div>${money(sm.buy_usd)}</div><div>Sold</div><div>${money(sm.sell_usd)}</div><div>Net</div><div>${money(sm.net_usd)}</div><div>Exits</div><div>${sm.exits??"—"}</div><div>First buy</div><div>${ago(sm.first_buy_at)}</div><div>Last buy</div><div>${ago(sm.last_buy_at)}</div></div>`:""}
  <h3>Risk</h3>${(r.flags||[]).map(x=>`<div class="flag">⚠ ${esc(x)}</div>`).join("")||'<div class="up">No risk flags raised</div>'}`;
  $("#drawer").classList.add("open")}
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="wq"){state.w.q=e.target.value.trim();loadWalletList()}});
 $("#q").addEventListener("input",e=>{state.q=e.target.value;render()});
 $("#q").addEventListener("keydown",e=>{if(e.key==="Enter"&&isAddr(state.q)){state.insp.q=state.q.trim();runInspect(state.q,state.insp.chain)}});
 document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="iq"&&isAddr(e.target.value))runInspect(e.target.value,$("#ichain")?.value)});
