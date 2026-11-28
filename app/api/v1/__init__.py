@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1.accounts import public as auth_router
 from app.api.v1.accounts import router as accounts_router
+from app.api.v1.ai import router as ai_router
 from app.api.v1.bots import router as bots_router
 from app.api.v1.discovery import router as discovery_router
 from app.api.v1.intelligence import router as intelligence_router
@@ -20,6 +21,7 @@ router.include_router(intelligence_router)
 router.include_router(signals_router)
 router.include_router(discovery_router)
 router.include_router(bots_router)
+router.include_router(ai_router)
 router.include_router(auth_router)
 router.include_router(accounts_router)
 

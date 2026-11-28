@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     wallet_registry_profits_hours: float = Field(default=24, ge=1)   # same, for every other known wallet
     early_entry_window_hours: float = Field(default=24, gt=0, le=168)
     early_entry_budget: int = Field(default=3, ge=1, le=20)          # GMGN requests per pass for early entries
+    anthropic_api_key: str | None = None  # enables the AI layer (answers are grounded in FOMO's data)
+    ai_model: str = "claude-sonnet-5-5"
+    ai_max_facts_chars: int = Field(default=24_000, ge=2_000, le=200_000)
+    ai_questions_per_day: int = Field(default=20, ge=0, le=10_000)
     registration_enabled: bool = False  # open self-service sign-up (otherwise an administrator creates accounts)
     max_rules_per_bot: int = Field(default=20, ge=0, le=1000)
     premium_limit_multiplier: int = Field(default=10, ge=1, le=1000)
