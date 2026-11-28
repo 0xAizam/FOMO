@@ -49,6 +49,10 @@ Offline SQL generation (`--sql`) is not supported because the guarded migrations
 | `0010_signals` | signals |
 | `0011_bot_platform` | bots (encrypted tokens), bot_users, alert_rules, alert_deliveries |
 | `0012_accounts` | users, auth_tokens (hashed), audit_log, bots.owner_user_id |
+| `0013_horizons_lifecycle` | early_entries.price_15m; signals 15m / 7d prices + liquidity, market cap, risk score, wallets, data sources; token_lifecycle_events |
+| `0014_discovery_user_data` | saved_filters, favorite_tokens |
+| `0015_bot_alert_engine` | bots.settings; alert_rules priority + cooldown; alert_deliveries status, attempts, error, retry time, subject, kind, priority, text |
+| `0016_user_plan` | users.plan (free / premium) |
 
 History note: `0001_initial` used to run `create_all` with the *current* models, which made every later revision
 fail on a fresh database (`duplicate column name`). It was rewritten as a frozen baseline; databases already at any

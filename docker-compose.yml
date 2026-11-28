@@ -1,12 +1,18 @@
-# Token Radar. Secrets come from your local .env (never committed):
-#   cp .env.example .env   # then fill in GMGN_API_KEY, TELEGRAM_BOT_TOKEN, ...
+# Token Radar with PostgreSQL. Secrets come from your local .env (never committed):
+#   cp .env.example .env     # then fill in GMGN_API_KEY, TELEGRAM_BOT_TOKEN, ...
+#   export POSTGRES_PASSWORD=choose-a-long-password      (PowerShell: $env:POSTGRES_PASSWORD="...")
 #   docker compose up --build        -> dashboard on http://127.0.0.1:8000/ui
+# First admin account:  docker compose exec app python scripts/manage.py create-user alice --role admin
+# See docs/deployment.md (HTTPS reverse proxy, accounts, backups).
 x-common: &common
   build: .
   env_file: .env
+  restart: unless-stopped
   environment:
-    DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/fomo
+    DATABASE_URL: postgresql+asyncpg://fomo:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/fomo
     REDIS_URL: redis://redis:6379/0
+  volumes:
+    - runtime:/app/.runtime      # shared GMGN rate-limit state and the bot-token encryption key
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -14,18 +20,26 @@ x-common: &common
 services:
   app:
     <<: *common
-    # Bound to localhost only: the API has no login. Do not expose it publicly.
+    # Bound to localhost: put a TLS reverse proxy in front before exposing it (docs/deployment.md).
     ports: ["127.0.0.1:8000:8000"]
   worker:
     <<: *common
     command: ["python", "scripts/run_worker.py"]
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: fomo
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d fomo"], interval: 5s, timeout: 5s, retries: 10 }
+      POSTGRES_USER: fomo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U fomo -d fomo"], interval: 5s, timeout: 5s, retries: 10 }
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 5s, retries: 10 }
+
+volumes:
+  runtime:
+  pgdata:

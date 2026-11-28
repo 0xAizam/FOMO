@@ -181,3 +181,23 @@ async def compare_tokens(
         for chain, address in pairs:
             reports[address] = await _inspect(address, chain)
     return ok(wi._json_safe(await token_intel.compare(session, pairs, reports)), source="stored data" + (" + live GMGN" if live else ""))
+
+
+@router.get("/lifecycle/changes", summary="Recent lifecycle stage changes across all tokens")
+async def lifecycle_changes(
+    stage: str | None = Query(None, max_length=30), chain: str | None = Query(None, pattern=CHAIN_PATTERN),
+    only_changes: bool = Query(True, description="skip the first recorded stage of a token"),
+    page: Page = Depends(pagination), session: AsyncSession = Depends(get_session),
+):
+    from app.database.models import TokenLifecycleEvent
+
+    query = select(TokenLifecycleEvent)
+    if stage:
+        query = query.where(TokenLifecycleEvent.stage == stage)
+    if chain:
+        query = query.where(TokenLifecycleEvent.chain == chain)
+    if only_changes:
+        query = query.where(TokenLifecycleEvent.previous_stage.is_not(None))
+    total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = (await session.scalars(query.order_by(TokenLifecycleEvent.at.desc()).offset(page.offset).limit(page.limit))).all()
+    return paged(wi._json_safe([token_intel.event_dict(e) for e in rows]), page, total=total, source="token_lifecycle_events")

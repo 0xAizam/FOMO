@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from app.analyzers.risk_checks import build_checks, summarize
-from app.database.models import FeedSnapshot, Signal, TokenMeta, WatchlistItem
+from app.database.models import FeedSnapshot, Signal, TokenLifecycleEvent, TokenMeta, WatchlistItem
 from app.services import token_intel
 from app.services.smart_money import SECURITY_KEY
 from tests.unit.test_api_v1 import Env, seed_trades, trade
@@ -172,3 +172,19 @@ def test_live_token_page_and_comparison(env, monkeypatch):
     assert client.get("/api/v1/compare/tokens?items=").status_code == 422
     seven = ",".join(f"sol:{'T' * 40}{i}" for i in range(7))
     assert client.get(f"/api/v1/compare/tokens?items={seven}").status_code == 422
+
+
+def test_lifecycle_changes_feed_filters_and_pages(env):
+    now = datetime.now(UTC)
+    seed(env, [TokenLifecycleEvent(chain="sol", token_address="A" * 40, token_symbol="AAA", stage="accumulation", confidence="high", at=now - timedelta(hours=3)),
+               TokenLifecycleEvent(chain="sol", token_address="A" * 40, token_symbol="AAA", stage="momentum", previous_stage="accumulation",
+                                   confidence="high", at=now - timedelta(hours=2)),
+               TokenLifecycleEvent(chain="bsc", token_address="B" * 40, token_symbol="BBB", stage="declining", previous_stage="momentum",
+                                   confidence="medium", at=now - timedelta(hours=1))])
+    client = env.client()
+    body = client.get("/api/v1/lifecycle/changes").json()
+    assert [e["symbol"] for e in body["data"]] == ["BBB", "AAA"] and body["meta"]["pagination"]["total"] == 2        # first stages are not changes
+    assert client.get("/api/v1/lifecycle/changes?only_changes=false").json()["meta"]["pagination"]["total"] == 3
+    assert [e["stage"] for e in client.get("/api/v1/lifecycle/changes?stage=momentum").json()["data"]] == ["momentum"]
+    assert [e["chain"] for e in client.get("/api/v1/lifecycle/changes?chain=bsc").json()["data"]] == ["bsc"]
+    assert client.get("/api/v1/lifecycle/changes?limit=1").json()["meta"]["pagination"]["has_more"] is True

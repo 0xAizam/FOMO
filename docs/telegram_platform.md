@@ -29,17 +29,30 @@ Manage users in the dashboard, with `POST/PATCH/DELETE /api/v1/bots/{id}/users`,
 (groups are refused so alerts are never shown to non-members). Removing a user also removes their rules and delivery records.
 
 ## Alert rules
-Rule kinds: `consensus_signal` (`min_level`, optional `chains`) and `early_entry` (`min_score`, optional `chains`).
-Create them in the dashboard, with `POST /api/v1/bots/{id}/rules`, or in Telegram: `/addrule signal strong sol`, `/addrule early 70`, `/rules`, `/delrule <id>`.
+Create rules in the dashboard, with `POST /api/v1/bots/{id}/rules`, or in Telegram (consensus signals and early entries; the other kinds below via the dashboard / API): `/addrule signal strong sol`, `/addrule early 70`, `/rules`, `/delrule <id>`.
 
 * a rule only delivers events **created after the rule** (no flood of history);
 * expired, muted and not-yet-registered users are skipped; a rule can target everyone on the bot or one user;
 * an event is recorded as delivered only after Telegram accepted it: failures are retried next pass, successes are never repeated.
 
+## Per-bot settings, alert kinds, history and retries (round 2)
+`PATCH /api/v1/bots/{id}/settings` (dashboard **Alert settings**): `networks`, `alert_types`, `min_score`, `min_liquidity_usd`, `min_volume_usd`, `max_risk_score`,
+`alerts_paused`. They filter every alert of the bot; an event whose value is unknown never satisfies a threshold you set.
+
+Rule kinds (9): `consensus_signal`, `early_entry`, `smart_money_buy`, `smart_money_sell`, `multi_smart_buys`, `whale_accumulation`, `whale_distribution`,
+`wallet_cluster_activity` (says the linked buyers are not independent), `lifecycle_change`. Each rule has a `priority` (`high` goes first and is marked 🚨) and a
+`cooldown_minutes` (no second alert about the same token for the same user inside it; suppressed events are recorded, not re-evaluated).
+
+Every attempt is stored in `alert_deliveries` (the message history): `sent`, `failed` (retried after 1 min, 5 min, 30 min, 2 h, 12 h), `dead` (gave up after 6 attempts -
+retry it manually) or `suppressed`. A delivered event is never sent twice. `GET /bots/{id}/messages` lists the history, `GET /bots/{id}/health` the 24h counts and top
+errors. At most 120 sends per pass.
+
+**Not implemented** (the providers give no history to detect them from; they need the app to snapshot the values over time first): new-token feed, liquidity
+increase / removal, volume spike, holder growth, risk increase, consensus change. **Webhooks** are not used: bots poll (long polling), so there is no inbound endpoint to secure.
+
 ## Security notes
 * secrets never appear in API responses, error messages (validation errors do not echo input) or logs; tests assert this;
-* these endpoints use the same access control as the rest of `/api/v1` (loopback-only without `API_AUTH_KEYS`); per-user accounts and
-  roles for the API come with the accounts phase;
+* these endpoints use the same access control as the rest of `/api/v1`: the local owner, an owner key, or an account token; accounts only see and manage their own bots (others look like 404);
 * the bots only read data; none can trade or holds wallet keys.
 
 ## Limits

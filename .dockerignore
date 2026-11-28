@@ -1,0 +1,24 @@
+# Never send secrets, databases or local state to the Docker build context.
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+backups/
+.runtime/
+logs/
+reports/
+.git/
+.github/
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+*.log
+node_modules/
+.claude/
+.agents/
+tests/
+docs/

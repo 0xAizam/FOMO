@@ -30,6 +30,24 @@ Four groups scored 0-100: **contract**, **liquidity_market**, **holders**, **sma
 and is never counted as safe; with < 50 % coverage a "low" result becomes `unknown`. Overall = 0.65 x worst known group +
 0.35 x mean of known groups; a hard-stop gate (honeypot, ...) forces `critical`. The best answer is "no red flags found".
 
+## Per-risk checks (`/tokens/{address}/intelligence`, `/tokens/{address}/risk-engine`)
+17 checks - honeypot, rug pull risk, low liquidity, liquidity removal, wash trading, suspicious volume, holder concentration, dev wallet holdings,
+insider holdings, bundler activity, mint authority, freeze authority, contract permissions, LP lock, suspicious transfers, abnormal holder growth,
+coordinated selling. Each has `status` (`confirmed` / `potential` / `passed` / `unknown`), `severity`, `confidence`, `evidence`, `detected_at` and
+`source`. A missing input is **always `unknown`**, never `passed`. Liquidity removal and holder growth are `unknown` until the app has stored a history
+of liquidity / holders (the providers do not return one). GMGN reports LP *burn*, not time locks, so an unburned LP is `potential`, not `confirmed`.
+
+## Token page, lifecycle history and comparison
+`/tokens/{address}/intelligence` combines the checks with FDV, 24h buy / sell counts, consensus, lifecycle (stage + stored history), signals, early
+entries, stored price points, a `data_quality` block (source, age, completeness, confidence) and an explicit `missing` list. `live=true` reads GMGN.
+The worker stores every lifecycle stage change (`token_lifecycle_events`); `/lifecycle/changes` lists them. `/compare/tokens` compares up to six tokens.
+
+## Wallet behaviour and ranking
+`/wallets/{address}/behavior`: style (sniper / scalper / swing / holder, with evidence and confidence), accumulating / distributing tokens (7d),
+behaviour change (30d vs the previous 30d), anomalies (activity burst, oversized buy, dormancy break measured against the wallet's own baseline).
+`/wallets/ranking`: a 0-100 score from realized ROI, token win rate (shrunk toward 50 %), profit factor and early-entry score; wallets with too little data are
+excluded and counted, partial data is penalised, trading volume is never used.
+
 ## Limits
 * Cluster and consensus quality grow with stored history; early on most wallets are `unrated`.
 * Holder analysis covers the top 100 holders (GMGN limit).

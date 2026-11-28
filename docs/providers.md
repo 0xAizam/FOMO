@@ -33,3 +33,10 @@ GMGN asks them to. In a multi-user deployment every user shares this budget unle
 * Wallet relationships: funder and token-sender links are real on-chain facts; behavioural similarity is statistical and
   is always labelled as such with a confidence score.
 * Elysium: token discovery only. No smart-money, wallet or holder analysis.
+
+## Provider health, retries and failover (round 2)
+Every call to GMGN, DexScreener and GeckoTerminal is recorded (`/api/v1/providers/health`, dashboard **🧭 Overview**): success rate, latency, failures, rate limits and
+failovers; only the error TYPE is kept. The public feeds retry transport errors, 429 and 5xx up to 3 times with exponential backoff and jitter (a `Retry-After` header wins).
+If DexScreener cannot identify a contract (an outage, not "not found"), the lookup **fails over to GeckoTerminal's pool search** and the failover is counted. GMGN keeps its own
+cross-process rate limiter and ban handling. Token pages carry a `data_quality` block (source, age, completeness, confidence). There is no second provider for GMGN-only data
+(holders, security, the smart-money feed): when GMGN is down those parts are reported as missing.

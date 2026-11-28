@@ -80,8 +80,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ad:{loaded:false,me:null,staff:false,users:[],stats:null,audit:[],tokens:[],newToken:"",err:""},bp:{list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
-const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["bots","🤖 Bots"],["admin","🛡 Admin"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ad:{loaded:false,me:null,staff:false,users:[],stats:null,audit:[],tokens:[],newToken:"",err:""},ov:{loaded:false,err:"",health:null,signals:null,providers:[],changes:null,acc:null},cl:{rows:[],meta:null,loaded:false,err:""},lc:{rows:[],meta:null,loaded:false,err:"",stage:""},cmp:{q:"",live:false,rows:[],err:"",loading:false},ri:{data:null,err:"",loading:false},ai:{loaded:false,status:null,answer:null,sugg:null,err:"",loading:false,q:""},st:{loaded:false,err:"",usage:null,presets:{presets:[]},filters:[],favs:[]},bp:{msgs:[],health:null,list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
+const TABS=[["overview","🧭 Overview"],["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["clusters","🕸 Clusters"],["lifecycle","🔄 Lifecycle"],["compare","⚖ Compare"],["ai","💬 AI"],["settings","⚙ Settings"],["bots","🤖 Bots"],["admin","🛡 Admin"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
 const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
@@ -208,7 +208,7 @@ async function runInspect(addr,chain){
  try{const r=await fetch(`/token/inspect?address=${encodeURIComponent(I.q)}&chain=${I.chain}`);
   const d=await r.json();if(!r.ok)throw new Error(d.detail||("HTTP "+r.status));I.report=d}
  catch(e){I.error=String(e.message||e)}
- I.loading=false;I.chart=null;state.tl.data=null;render();if(I.report){loadChart(I.chartRes||"5m");loadTimeline(state.tl.win)}}
+ I.loading=false;I.chart=null;state.tl.data=null;render();if(I.report){loadChart(I.chartRes||"5m");loadTimeline(state.tl.win);loadRisk()}}
 
 async function loadChart(res){
  const I=state.insp,r=I.report;if(!r)return;I.chartRes=res||I.chartRes;I.chartLoading=true;I.chartErr="";drawChart();
@@ -298,6 +298,7 @@ function renderInspect(){
   <div style="margin-top:8px">${sec}</div></div>
  <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">📈 Chart</h3><div id="chartbox"></div></div>
  <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">🧠 Smart-money timeline</h3><div id="tlbox"></div></div>
+ <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">🛡 Risk checks, consensus and lifecycle</h3><div id="riskbox"></div></div>
  <div class="cards">${card("Holders",r.holder_count==null?"—":Number(r.holder_count).toLocaleString())}${card("Price",r.price_usd==null?"—":"$"+Number(r.price_usd).toPrecision(4))}${card("Δ 5m / 1h",pct(r.change?.["5m"])+" / "+pct(r.change?.["1h"]))}
   ${card("Mkt cap",money(r.market_cap_usd))}${card("Liquidity",money(r.liquidity_usd))}${card("Volume 24h",money(r.volume_24h_usd))}
   ${m?card("Top 10 hold",pc(m.top10_pct),m.top10_pct>=.5?"down":"")+card("Bought (market)",pc(m.bought_pct),"up")+card("Received (transfer)",pc(m.received_pct),m.received_pct>=.2?"down":"")+card("Bundlers hold",pc(m.bundler_pct),m.bundler_pct>=.2?"down":"")+card("Biggest linked cluster",pc(m.largest_cluster_pct)+" · "+m.largest_cluster_wallets+" wallets",m.largest_cluster_pct>=.2?"down":"")+card("Bubblemap risk",h.risk.score+"/100",h.risk.level==="danger"?"down":h.risk.level==="caution"?"":"up"):""}</div>
@@ -330,7 +331,8 @@ const relChip=r=>`<span class="chip" style="background:${REL_COL[r]}22;color:${R
 async function loadWalletList(){
  const w=state.w;w.listErr="";
  try{const c=state.chain!=="all"?"&chain="+state.chain:"";
-  const d=await v1(`/api/v1/wallets?limit=100&sort=${w.sort}${c}${w.q?"&q="+encodeURIComponent(w.q):""}`);w.list=d.data;w.meta=d.meta}
+  const d=await v1(`/api/v1/wallets?limit=100&sort=${w.sort}${c}${w.q?"&q="+encodeURIComponent(w.q):""}`);w.list=d.data;w.meta=d.meta;
+  try{const r=await v1(`/api/v1/wallets/ranking?window=30d&limit=10${c}`);w.rank=r.data;w.rankExcluded=r.meta.excluded_for_insufficient_data}catch(e){w.rank=[]}}
  catch(e){w.listErr=String(e.message||e)}
  if(state.tab==="wallets"&&!w.sel)render(true)}
 
@@ -338,8 +340,8 @@ async function openWallet(chain,address){
  const w=state.w;w.sel={chain,address};w.loading=true;w.err="";w.detail=w.perf=w.early=null;w.trades=[];w.tradesTotal=0;state.tab="wallets";render();
  const base=`/api/v1/wallets/${encodeURIComponent(address)}`,q=`chain=${chain}`;
  try{
-  const [prof,perf,early,trades]=await Promise.all([v1(`${base}?${q}`),v1(`${base}/performance?${q}&window=all`),v1(`${base}/early-entries?${q}&limit=50`),v1(`${base}/trades?${q}&limit=50`)]);
-  w.detail=prof.data;w.perf=perf.data;w.early=early;w.trades=trades.data;w.tradesTotal=trades.meta.pagination.total;
+  const [prof,perf,early,trades,beh]=await Promise.all([v1(`${base}?${q}`),v1(`${base}/performance?${q}&window=all`),v1(`${base}/early-entries?${q}&limit=50`),v1(`${base}/trades?${q}&limit=50`),v1(`${base}/behavior?${q}`).catch(()=>null)]);
+  w.behavior=beh?beh.data:null;w.detail=prof.data;w.perf=perf.data;w.early=early;w.trades=trades.data;w.tradesTotal=trades.meta.pagination.total;
  }catch(e){w.err=String(e.message||e)}
  w.loading=false;render()}
 
@@ -358,9 +360,11 @@ function walletList(){
  const cols=[["total_profit","Total profit (all)"],["realized_30d","Realized 30d"],["roi_30d","ROI 30d"],["last_trade","Last trade"],["first_seen","First seen"]];
  const bar=`<div class="sub"><input type="search" id="wq" style="min-width:min(300px,100%)" placeholder="wallet address or name" value="${esc(w.q)}"><div class="seg">${cols.map(([k,l])=>`<button data-wsort="${k}" class="${w.sort===k?"on":""}">${l}</button>`).join("")}</div>
   <span class="m" style="font-size:12px">Provider-reported PnL (GMGN). Open a wallet for the computed performance. Track a wallet to sync its full trade history.</span></div>`;
+ const rankHtml=`<h3>Best wallets by computed performance (30d) <span class="m" style="font-size:12px">${(w.rank||[]).length?"":"- not enough closed positions yet"}${w.rankExcluded?" · "+w.rankExcluded+" wallets excluded for insufficient data":""}</span></h3>${(w.rank||[]).length?`<div class="wrap"><table><thead><tr><th>#</th><th class="l">Wallet</th><th>Score</th><th>Realized 30d</th><th>ROI</th><th>Token win rate</th><th>Closed tokens</th><th class="l">Data</th></tr></thead><tbody>${w.rank.map(r=>`<tr class="row" data-wopen="${esc(r.chain)}|${esc(r.wallet)}"><td>${r.rank}</td><td class="l"><code>${esc(r.name||short(r.wallet))}</code> <span class="m">${esc(r.chain)}</span></td><td><span class="heat ${heatCls(r.rank_score)}">${r.rank_score.toFixed(0)}</span></td><td class="${pnlCls(r.realized_pnl_usd)}">${usd(r.realized_pnl_usd)}</td><td>${pctv(r.roi)}</td><td>${pctv(r.token_win_rate)}</td><td>${r.tokens_closed}</td><td class="l m">${esc(r.reliability)}</td></tr>`).join("")}</tbody></table></div><div class="m" style="font-size:12px">Ranked by realized ROI, token win rate and profit factor on enough closed positions (small samples pulled toward 50%). Trading volume is never used.</div>`:""}`;
+ const listTitle=`<h3>All known wallets (provider-reported PnL)</h3>`;
  if(w.listErr)return bar+`<div class="empty down">${esc(w.listErr)}</div>`;
  if(!w.list.length)return bar+`<div class="empty">No wallets yet. The worker registers smart-money wallets automatically after the first smart-money cycle; or paste an address above and track it via the API.</div>`;
- return bar+`<div class="wrap"><table><thead><tr><th class="l">Wallet</th><th class="l">Chain</th><th>Total profit (all)</th><th>Realized 30d</th><th>ROI 30d</th><th>Buys / sells (all)</th><th>Last trade</th><th class="l">Tracked</th></tr></thead><tbody>${w.list.map(x=>{
+ return bar+rankHtml+listTitle+`<div class="wrap"><table><thead><tr><th class="l">Wallet</th><th class="l">Chain</th><th>Total profit (all)</th><th>Realized 30d</th><th>ROI 30d</th><th>Buys / sells (all)</th><th>Last trade</th><th class="l">Tracked</th></tr></thead><tbody>${w.list.map(x=>{
   const a=x.provider.all,m=x.provider["30d"];
   return`<tr class="row" data-wopen="${esc(x.chain)}|${esc(x.address)}"><td class="l"><code>${esc(x.name||short(x.address))}</code>${x.tags&&x.tags.length?` <span class="m" style="font-size:11px">${esc(x.tags.slice(0,2).join(", "))}</span>`:""}</td>
    <td class="l">${EMOJI[x.chain]||""} ${esc(x.chain)}</td><td class="${pnlCls(a?.total_profit_usd)}">${usd(a?.total_profit_usd)}</td><td class="${pnlCls(m?.realized_profit_usd)}">${usd(m?.realized_profit_usd)}</td>
@@ -379,6 +383,14 @@ function pnlCurve(curve){
   <path d="${path} L${X(x1).toFixed(1)} ${Y(0)} L${X(x0).toFixed(1)} ${Y(0)} Z" fill="${col}" opacity=".12"/><path d="${path}" fill="none" stroke="${col}" stroke-width="2"/>
   <text x="${W-pr+6}" y="${Y(last)+4}" fill="${col}" font-size="12" font-weight="700">${usd(last)}</text><text x="${pl}" y="${H-6}" fill="#8b95a9" font-size="11">${new Date(x0*1000).toISOString().slice(0,10)}</text><text x="${W-pr-60}" y="${H-6}" fill="#8b95a9" font-size="11">${new Date(x1*1000).toISOString().slice(0,10)}</text></svg>`}
 
+function behaviorCard(b){
+ if(!b)return"";
+ const st=b.style,ph=(b.token_phases||[]).filter(p=>p.phase!=="neutral").slice(0,5),bc=b.behavior_change,an=b.anomalies;
+ return`<h3>Behaviour <span class="m" style="font-size:12px">from ${b.stored_trades} stored trades</span></h3><div class="cards">
+  <div class="card"><div class="k">Style</div><div class="v" style="font-size:17px">${st.style==="insufficient_data"?'<span class="m">insufficient data</span>':esc(st.style)}</div><div class="m" style="font-size:11px">${esc((st.evidence||[]).join(" · "))}${st.confidence&&st.confidence!=="none"?" · "+esc(st.confidence)+" confidence":""}</div></div>
+  <div class="card"><div class="k">Recent change (30d vs prior 30d)</div><div class="v" style="font-size:17px">${esc(bc.status.replace(/_/g," "))}</div><div class="m" style="font-size:11px">${esc((bc.changes||[]).map(c=>c.text).join(" · ")||bc.note||"")}</div></div>
+  <div class="card"><div class="k">Unusual activity</div><div class="v" style="font-size:17px">${an.status==="anomalies"?an.items.length+" found":esc(an.status.replace(/_/g," "))}</div><div class="m" style="font-size:11px">${esc((an.items||[]).map(i=>i.evidence).slice(0,2).join(" · ")||an.note||"")}</div></div>
+  <div class="card"><div class="k">Accumulating / distributing (7d)</div><div class="v" style="font-size:14px">${ph.length?ph.map(p=>`${esc(p.symbol||short(p.token_address))} <span class="${p.phase==="accumulating"?"up":"down"}">${p.phase==="accumulating"?"▲":"▼"}</span>`).join(" · "):"—"}</div></div></div>`}
 function walletDetail(){
  const w=state.w,back=`<div class="sub"><button class="btn" data-wback="1">← All wallets</button></div>`;
  if(w.loading)return back+`<div class="empty">Loading wallet…</div>`;
@@ -424,6 +436,7 @@ function walletDetail(){
   <div class="card"><div class="k">Best token</div><div class="v up" style="font-size:15px">${best?esc(best.symbol||short(best.token_address))+" "+usd(best.realized_pnl_usd):"—"}</div></div>
   <div class="card"><div class="k">Worst token</div><div class="v down" style="font-size:15px">${worst?esc(worst.symbol||short(worst.token_address))+" "+usd(worst.realized_pnl_usd):"—"}</div></div>
   <div class="card"><div class="k">Early Entry Score</div><div class="v">${ee.score==null?"—":ee.score.toFixed(0)}</div><div class="m" style="font-size:11px">${ee.entries_scored} scored · ${ee.entries_total} entries · ${ee.exits_before_dump} exits before a dump</div></div></div>
+ ${behaviorCard(w.behavior)}
  <h3>Cumulative realized PnL</h3>${pnlCurve(perf?.curve)}
  <h3>Performance by window</h3>${compTable}<h3>Provider numbers</h3>${provTable}
  ${d.positions.length?`<h3>Open positions (provider)</h3><div class="wrap"><table><thead><tr><th class="l">Token</th><th>Balance</th><th>Value</th><th>Cost</th><th>Realized</th><th>Unrealized</th><th>Since</th></tr></thead><tbody>${d.positions.map(p=>`<tr><td class="l"><b>${esc(p.symbol||short(p.token_address))}</b> <a href="${gmgn(wl.chain,p.token_address)}" target="_blank" rel="noopener">↗</a></td><td>${p.balance==null?"—":Number(p.balance).toLocaleString(undefined,{maximumFractionDigits:2})}</td><td>${usd(p.usd_value)}</td><td>${usd(p.bought_cost_usd)}</td><td class="${pnlCls(p.realized_profit_usd)}">${usd(p.realized_profit_usd)}</td><td class="${pnlCls(p.unrealized_profit_usd)}">${usd(p.unrealized_profit_usd)}</td><td class="m">${ago(p.start_holding_at)}</td></tr>`).join("")}</tbody></table></div>`:""}
@@ -507,7 +520,7 @@ function horizonTable(by,base,lift){
 
 function signalsTable(rows){
  const ret=v=>v==null?'<span class="m">—</span>':`<span class="${v>=0?"up":"down"}">${(v*100).toFixed(0)}%</span>`;
- return`<div class="wrap"><table><thead><tr><th class="l">Token</th><th class="l">Detected</th><th class="l">Level</th><th>Score</th><th>Voters</th><th>Entry</th><th>+1h</th><th>+6h</th><th>+24h</th><th>Worst drop</th><th class="l">Status</th></tr></thead><tbody>${rows.map(x=>`<tr title="${esc((x.reasons||[]).join(" | "))}"><td class="l"><b>${esc(x.token_symbol||short(x.token_address))}</b> <a href="${gmgn(x.chain,x.token_address)}" target="_blank" rel="noopener">↗</a></td><td class="l m">${ago(x.detected_at)}</td><td class="l">${esc(x.level.replace("_"," "))}</td><td><span class="heat ${heatCls(x.score)}">${x.score.toFixed(0)}</span></td><td>${x.independent_buyers}</td><td>${x.entry_price==null?"—":Number(x.entry_price).toPrecision(4)}</td><td>${ret(x.return_1h)}</td><td>${ret(x.return_6h)}</td><td>${ret(x.return_24h)}</td><td>${ret(x.max_drawdown)}</td><td class="l m">${esc(x.status)}</td></tr>`).join("")}</tbody></table></div>`}
+ return`<div class="wrap"><table><thead><tr><th class="l">Token</th><th class="l">Detected</th><th class="l">Level</th><th>Score</th><th>Voters</th><th>Entry</th><th>Liquidity</th><th>Risk</th><th>+15m</th><th>+1h</th><th>+6h</th><th>+24h</th><th>+7d</th><th>Worst drop</th><th class="l">Status</th></tr></thead><tbody>${rows.map(x=>`<tr title="${esc((x.reasons||[]).join(" | "))}"><td class="l"><b>${esc(x.token_symbol||short(x.token_address))}</b> <a href="${gmgn(x.chain,x.token_address)}" target="_blank" rel="noopener">↗</a></td><td class="l m">${ago(x.detected_at)}</td><td class="l">${esc(x.level.replace("_"," "))}</td><td><span class="heat ${heatCls(x.score)}">${x.score.toFixed(0)}</span></td><td>${x.independent_buyers}</td><td>${x.entry_price==null?"—":Number(x.entry_price).toPrecision(4)}</td><td>${x.liquidity_usd==null?"—":money(x.liquidity_usd)}</td><td>${x.risk_score==null?"—":x.risk_score}</td><td>${ret(x.return_15m)}</td><td>${ret(x.return_1h)}</td><td>${ret(x.return_6h)}</td><td>${ret(x.return_24h)}</td><td>${ret(x.return_7d)}</td><td>${ret(x.max_drawdown)}</td><td class="l m">${esc(x.status)}</td></tr>`).join("")}</tbody></table></div>`}
 
 function renderSignals(){
  const g=state.sg;
@@ -529,7 +542,8 @@ async function loadBots(){
  const b=state.bp;b.err="";
  try{b.list=(await v1("/api/v1/bots")).data;
   if(b.sel&&!b.list.some(x=>x.id===b.sel))b.sel=null;
-  if(b.sel){b.users=(await v1(`/api/v1/bots/${b.sel}/users`)).data;b.rules=(await v1(`/api/v1/bots/${b.sel}/rules`)).data}}
+  if(b.sel){b.users=(await v1(`/api/v1/bots/${b.sel}/users`)).data;b.rules=(await v1(`/api/v1/bots/${b.sel}/rules`)).data}
+  await loadBotExtras()}
  catch(e){b.err=String(e.message||e)}
  b.loaded=true;if(state.tab==="bots")render(true)}
 async function botAction(fn,okMsg){
@@ -549,9 +563,9 @@ function renderBots(){
    <div class="sub"><input id="bpuname" placeholder="@username or numeric id"><select id="bpulevel"><option>viewer</option><option>trader</option><option>admin</option></select><input id="bpudays" type="number" min="1" max="3650" placeholder="days (blank = never)" style="width:150px"><button class="seg" data-bpuadd="1" style="padding:6px 14px;cursor:pointer">Allow</button></div>
    ${b.users.length?`<div class="wrap"><table><thead><tr><th class="l">User</th><th class="l">Level</th><th class="l">Expires</th><th class="l">Registered</th><th></th></tr></thead><tbody>${b.users.map(u=>`<tr><td class="l"><b>${esc(u.username)}</b></td><td class="l">${["viewer","trader","admin"].map(l=>`<button class="seg ${u.level===l?"on":""}" data-bplevel="${esc(u.username)}|${l}">${l}</button>`).join("")}</td><td class="l ${u.expired?"down":"m"}">${u.expires_at?(u.expired?"expired ":"")+new Date(u.expires_at).toISOString().slice(0,10):"never"}</td><td class="l m">${u.registered?"yes":"waiting for /start"}</td><td><button class="seg" data-bpudel="${esc(u.username)}">Remove</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Nobody is allowed yet. An empty whitelist means nobody can use this bot.</div>`}</div>`;
   const rules=`<div class="card"><h3 style="margin:0 0 8px">Alert rules</h3>
-   <div class="sub"><select id="bprkind"><option value="consensus_signal">Consensus signal</option><option value="early_entry">Early entry</option></select><input id="bprparam" placeholder="min level (strong) or min score (70)" style="min-width:230px"><input id="bprchain" placeholder="chain (optional)" style="width:130px"><button class="seg" data-bpradd="1" style="padding:6px 14px;cursor:pointer">Add rule</button></div>
+   <div class="sub"><select id="bprkind">${["consensus_signal","early_entry","smart_money_buy","smart_money_sell","multi_smart_buys","whale_accumulation","whale_distribution","wallet_cluster_activity","lifecycle_change"].map(k=>`<option value="${k}">${k.replace(/_/g," ")}</option>`).join("")}</select><input id="bprparam" placeholder="params: min_level=strong or min_usd=2000,window_minutes=30" style="min-width:300px"><select id="bprprio"><option>normal</option><option>high</option><option>low</option></select><input id="bprcool" type="number" placeholder="cooldown min" style="width:110px"><input id="bprchain" placeholder="chain (optional)" style="width:130px"><button class="seg" data-bpradd="1" style="padding:6px 14px;cursor:pointer">Add rule</button></div>
    ${b.rules.length?`<div class="wrap"><table><thead><tr><th class="l">#</th><th class="l">Kind</th><th class="l">Parameters</th><th class="l">For</th><th></th></tr></thead><tbody>${b.rules.map(r=>`<tr><td class="l">${r.id}</td><td class="l">${esc(r.kind)}</td><td class="l m">${esc(JSON.stringify(r.params))}</td><td class="l m">${r.bot_user_id==null?"everyone":"one user"}</td><td><button class="seg" data-bprdel="${r.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No rules. A rule only delivers events created after it.</div>`}</div>`;
-  detail=users+rules}
+  detail=users+rules+botExtrasHtml(b)}
  return form+list+detail}
 
 
@@ -592,12 +606,155 @@ function renderAdmin(){
   html+=`<div class="card"><h3 style="margin:0 0 8px">Audit log (latest 15)</h3><div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Who</th><th class="l">What</th><th class="l">Target</th><th class="l">From</th></tr></thead><tbody>${a.audit.map(e=>`<tr><td class="l m">${ago(e.at)}</td><td class="l">${esc(e.actor)}</td><td class="l">${esc(e.action)}</td><td class="l m">${esc(e.target||"")} ${esc(e.detail||"")}</td><td class="l m">${esc(e.ip||"")}</td></tr>`).join("")}</tbody></table></div></div>`}
  return html}
 
+
+// ================= Round 2 pages =================
+const STAGE_COL={newly_launched:"#8bd3dd",early_discovery:"#5b9dff",accumulation:"#3ecf8e",momentum:"#f5c451",distribution:"#ff9f43",declining:"#ff7ab8",inactive:"#566074",high_risk:"#ff5c5c",consolidation:"#a78bfa",unknown:"#566074"};
+const stageChip=st=>`<span class="chip" style="background:${STAGE_COL[st]||"#566074"}33;color:${STAGE_COL[st]||"#9aa4b6"}">${esc(String(st||"unknown").replace(/_/g," "))}</span>`;
+const STATUS_COL={healthy:"#3ecf8e",degraded:"#f5c451",down:"#ff5c5c",idle:"#566074",confirmed:"#ff5c5c",potential:"#f5c451",passed:"#3ecf8e",unknown:"#566074"};
+const statusChip=st=>`<span class="chip" style="background:${STATUS_COL[st]||"#566074"}33;color:${STATUS_COL[st]||"#9aa4b6"}">${esc(st)}</span>`;
+const kvTable=o=>`<div class="wrap"><table><tbody>${Object.entries(o).map(([k,v])=>`<tr><td class="l m">${esc(k)}</td><td class="l">${esc(typeof v==="object"?JSON.stringify(v):v)}</td></tr>`).join("")}</tbody></table></div>`;
+
+async function loadOverview(){
+ const o=state.ov;o.err="";
+ try{
+  const [h,sg,pr,lc,acc]=await Promise.all([v1("/api/v1/health"),v1("/api/v1/signals?limit=5"),v1("/api/v1/providers/health"),v1("/api/v1/lifecycle/changes?limit=8"),v1("/api/v1/signals/accuracy?days=30")]);
+  Object.assign(o,{health:h.data,signals:sg,providers:pr.data,changes:lc,acc:acc.data})}
+ catch(e){o.err=String(e.message||e)}
+ o.loaded=true;if(state.tab==="overview")render(true)}
+function renderOverview(){
+ const o=state.ov;
+ if(o.err)return`<div class="empty down">${esc(o.err)}</div>`;
+ if(!o.loaded)return`<div class="empty">Loading…</div>`;
+ const h=o.health,a=o.acc,w24=a&&a.by_horizon&&a.by_horizon["24h"];
+ const card=(k,v,sub)=>`<div class="card"><div class="k">${k}</div><div class="v">${v}</div>${sub?`<div class="m" style="font-size:11px">${sub}</div>`:""}</div>`;
+ return`<div class="cards">${card("System",statusChip(h.status==="ok"?"healthy":"degraded"),"schema "+(h.schema.up_to_date?"up to date":"needs migration"))}
+  ${card("Signals (30d)",a.total,`${a.by_status.pending} pending · ${a.by_status.nodata} without data`)}
+  ${card("24h win rate",w24&&w24.win_rate!=null?(w24.win_rate*100).toFixed(0)+"%":"—",w24?`${w24.evaluated} evaluated`:"no outcomes yet")}
+  ${card("Lifecycle changes",o.changes.meta.pagination.total,"stored stage changes")}</div>
+  <h3>Data providers</h3>${o.providers.length?`<div class="wrap"><table><thead><tr><th class="l">Provider</th><th class="l">Status</th><th>Requests</th><th>Failures</th><th>Success (recent)</th><th>Avg latency</th><th class="l">Failovers</th></tr></thead><tbody>${o.providers.map(x=>`<tr><td class="l"><b>${esc(x.provider)}</b></td><td class="l">${statusChip(x.status)}</td><td>${x.requests}</td><td>${x.failures}${x.rate_limited?` (${x.rate_limited} rate-limited)`:""}</td><td>${x.success_rate_recent==null?"—":(x.success_rate_recent*100).toFixed(0)+"%"}</td><td>${x.avg_latency_ms==null?"—":x.avg_latency_ms+" ms"}</td><td class="l m">${Object.entries(x.failovers||{}).map(([k,v])=>k+" ×"+v).join(", ")||"—"}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No provider calls recorded yet in this session.</div>`}
+  <h3>Latest signals</h3>${o.signals.data.length?signalsTable(o.signals.data):`<div class="empty">No signals yet.</div>`}
+  <h3>Latest lifecycle changes</h3>${lifecycleTable(o.changes.data)}`}
+
+async function loadClusters(){
+ const c=state.cl;c.err="";
+ try{const d=await v1(`/api/v1/clusters?limit=100${state.chain!=="all"?"&chain="+state.chain:""}`);c.rows=d.data;c.meta=d.meta}catch(e){c.err=String(e.message||e)}
+ c.loaded=true;if(state.tab==="clusters")render(true)}
+function renderClusters(){
+ const c=state.cl;
+ const head=`<div class="sub"><span class="m" style="font-size:12px">Wallets that probably act together. Evidence-based hints (shared funder, direct transfers, repeated co-buying) - never proof of ownership. Linked wallets count as ONE vote in consensus.</span></div>`;
+ if(c.err)return head+`<div class="empty down">${esc(c.err)}</div>`;
+ if(!c.loaded)return head+`<div class="empty">Loading…</div>`;
+ if(!c.rows.length)return head+`<div class="empty">No clusters yet. They are rebuilt every 2 hours from stored wallets and trades.</div>`;
+ const conf={high:"#3ecf8e",medium:"#f5c451",low:"#8b95a8"};
+ return head+`<div class="wrap"><table><thead><tr><th class="l">Cluster</th><th class="l">Chain</th><th>Wallets</th><th class="l">Confidence</th><th class="l">Evidence</th><th class="l">Members</th></tr></thead><tbody>${c.rows.map(x=>`<tr><td class="l"><code>${esc(x.key.slice(0,8))}</code></td><td class="l">${EMOJI[x.chain]||""} ${esc(x.chain)}</td><td>${x.size}</td><td class="l"><span class="chip" style="background:${conf[x.confidence]}33;color:${conf[x.confidence]}">${esc(x.confidence)}</span></td><td class="l m">${x.evidence.map(e=>`${esc(e.kind.replace(/_/g," "))} ×${e.links}`).join(", ")}</td><td class="l">${x.members.slice(0,3).map(a=>`<code data-wopen="${esc(x.chain)}|${esc(a)}" style="cursor:pointer">${esc(short(a))}</code>`).join(" ")}${x.members.length>3?` <span class="m">+${x.members.length-3}</span>`:""}</td></tr>`).join("")}</tbody></table></div>`}
+
+function lifecycleTable(rows){
+ if(!rows.length)return`<div class="empty">No stage changes recorded yet. The worker records a change when a token with smart-money activity moves to another stage.</div>`;
+ return`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Token</th><th class="l">Change</th><th class="l">Confidence</th><th class="l">Evidence</th></tr></thead><tbody>${rows.map(e=>`<tr><td class="l m">${ago(e.at)}</td><td class="l"><b>${esc(e.symbol||short(e.token_address))}</b> <a href="${gmgn(e.chain,e.token_address)}" target="_blank" rel="noopener">↗</a></td><td class="l">${e.previous_stage?stageChip(e.previous_stage)+" → ":""}${stageChip(e.stage)}</td><td class="l m">${esc(e.confidence)}</td><td class="l m">${esc((e.evidence||[]).join(" · "))}</td></tr>`).join("")}</tbody></table></div>`}
+async function loadLifecycle(){
+ const l=state.lc;l.err="";
+ try{const d=await v1(`/api/v1/lifecycle/changes?limit=100${l.stage?"&stage="+l.stage:""}${state.chain!=="all"?"&chain="+state.chain:""}`);l.rows=d.data;l.meta=d.meta}catch(e){l.err=String(e.message||e)}
+ l.loaded=true;if(state.tab==="lifecycle")render(true)}
+function renderLifecycle(){
+ const l=state.lc,stages=["","newly_launched","early_discovery","accumulation","momentum","distribution","declining","inactive","high_risk"];
+ const bar=`<div class="sub"><div class="seg" style="flex-wrap:wrap">${stages.map(x=>`<button data-lcstage="${x}" class="${l.stage===x?"on":""}">${x?x.replace(/_/g," "):"all"}</button>`).join("")}</div></div>`;
+ if(l.err)return bar+`<div class="empty down">${esc(l.err)}</div>`;
+ if(!l.loaded)return bar+`<div class="empty">Loading…</div>`;
+ return bar+lifecycleTable(l.rows)+`<div class="m" style="font-size:12px;margin-top:6px">${l.meta.pagination.returned} of ${l.meta.pagination.total} stage changes. A stage describes what the stored data shows; it is not a prediction.</div>`}
+
+async function runCompare(){
+ const c=state.cmp;c.loading=true;c.err="";if(state.tab==="compare")render(true);
+ try{const d=await v1(`/api/v1/compare/tokens?items=${encodeURIComponent(c.q)}&live=${c.live}`);c.rows=d.data}catch(e){c.err=String(e.message||e);c.rows=[]}
+ c.loading=false;if(state.tab==="compare")render(true)}
+function renderCompare(){
+ const c=state.cmp,n=v=>v==null?"—":money(v);
+ const form=`<div class="sub"><input id="cmpq" style="min-width:min(520px,100%)" placeholder="chain:address, chain:address (up to 6)" value="${esc(c.q)}"><label class="m"><input type="checkbox" id="cmplive" ${c.live?"checked":""}> live (GMGN, slower)</label><button class="seg" data-cmprun="1" style="padding:6px 14px;cursor:pointer">${c.loading?"Comparing…":"Compare"}</button></div>`;
+ if(c.err)return form+`<div class="empty down">${esc(c.err)}</div>`;
+ if(!c.rows.length)return form+`<div class="empty">Paste up to six tokens as <code>chain:address</code>. Stored data is used unless "live" is ticked.</div>`;
+ return form+`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Market cap</th><th>FDV</th><th>Liquidity</th><th>Volume 24h</th><th>Holders</th><th>Buy/sell</th><th class="l">Risk</th><th>Consensus</th><th class="l">Lifecycle</th><th>Signals</th></tr></thead><tbody>${c.rows.map(r=>r.error?`<tr><td class="l" colspan="12">${esc(r.token_address)}: ${esc(r.error)}</td></tr>`:`<tr><td class="l"><b>${esc(r.symbol||short(r.token_address))}</b> <span class="m">${esc(r.chain||"")}</span></td><td>${r.price_usd==null?"—":Number(r.price_usd).toPrecision(4)}</td><td>${n(r.market_cap_usd)}</td><td>${n(r.fdv_usd)}</td><td>${n(r.liquidity_usd)}</td><td>${n(r.volume_24h_usd)}</td><td>${r.holders??"—"}</td><td>${r.buy_sell_ratio??"—"}</td><td class="l">${r.risk_level?esc(r.risk_level)+(r.risk_score!=null?" ("+r.risk_score+")":""):'<span class="m">needs live</span>'}</td><td>${r.consensus_score==null?"—":`<span class="heat ${heatCls(r.consensus_score)}">${r.consensus_score.toFixed(0)}</span> <span class="m">${esc(r.consensus_level||"")}</span>`}</td><td class="l">${stageChip(r.lifecycle)}</td><td>${r.signals}</td></tr>`).join("")}</tbody></table></div>`}
+
+// ---- Inspector: token intelligence card (risk checks, consensus, lifecycle)
+async function loadRisk(){
+ const r=state.insp.report;if(!r)return;const x=state.ri;x.loading=true;x.err="";x.data=null;drawRisk();
+ try{x.data=(await v1(`/api/v1/tokens/${encodeURIComponent(r.address)}/intelligence?chain=${r.chain}&live=true`)).data}
+ catch(e){x.err=String(e.message||e)}
+ x.loading=false;drawRisk()}
+function drawRisk(){
+ const box=$("#riskbox");if(!box)return;const x=state.ri;
+ if(x.loading)return box.innerHTML=`<div class="empty" style="padding:24px">Reading security, holders and smart-money data…</div>`;
+ if(x.err)return box.innerHTML=`<div class="empty" style="padding:24px">${esc(x.err)}</div>`;
+ const d=x.data;if(!d)return box.innerHTML="";
+ const risk=d.risk,sm=d.smart_money,lc=d.lifecycle,dq=d.data_quality&&d.data_quality.info;
+ let html=`<div class="m" style="font-size:12px;margin-bottom:6px">${risk?`Risk: <b>${esc(risk.label)}</b> · data coverage ${(risk.coverage*100).toFixed(0)}% · ${risk.check_summary.counts.confirmed} confirmed, ${risk.check_summary.counts.potential} potential, ${risk.check_summary.counts.passed} passed, ${risk.check_summary.counts.unknown} unknown`:""}${dq?` · data confidence <b>${esc(dq.confidence)}</b> (${(dq.completeness*100).toFixed(0)}% complete)`:""}</div>`;
+ html+=`<div class="m" style="font-size:12px;margin-bottom:6px">Lifecycle: ${stageChip(lc.stage)} <span class="m">${esc((lc.evidence||[]).join(" · "))}</span>${sm&&sm.consensus?` · Consensus <b>${sm.consensus.score.toFixed(0)}</b> (${esc(sm.consensus.level)}, ${sm.consensus.independent_buyers} independent buyers)`:" · no stored smart-money trades"}</div>`;
+ if(risk)html+=`<div class="wrap"><table><thead><tr><th class="l">Check</th><th class="l">Status</th><th class="l">Severity</th><th class="l">Confidence</th><th class="l">Evidence</th><th class="l">Source</th></tr></thead><tbody>${risk.checks.map(c=>`<tr><td class="l">${esc(c.risk_type.replace(/_/g," "))}</td><td class="l">${statusChip(c.status)}</td><td class="l">${esc(c.severity||"—")}</td><td class="l m">${esc(c.confidence)}</td><td class="l m">${esc(c.evidence)}</td><td class="l m">${esc(c.source)}</td></tr>`).join("")}</tbody></table></div><div class="m" style="font-size:11px;margin-top:4px">${esc(risk.check_summary.note)} Not financial advice.</div>`;
+ if(d.missing&&d.missing.length)html+=`<div class="m" style="font-size:11px;margin-top:4px">Not available: ${esc(d.missing.join(", "))}</div>`;
+ box.innerHTML=html}
+
+// ---- AI assistant
+async function loadAi(){
+ const a=state.ai;try{a.status=(await v1("/api/v1/ai/status")).data;a.err=""}catch(e){a.err=String(e.message||e)}
+ a.loaded=true;if(state.tab==="ai")render(true)}
+async function askAi(){
+ const a=state.ai;a.loading=true;a.err="";a.answer=null;render(true);
+ const body={question:$("#aiq").value,language:$("#ailang").value,live:$("#ailive").checked};
+ const tok=$("#aitok").value.trim(),wal=$("#aiwal").value.trim();if(tok)body.token_address=tok;else if(wal)body.wallet_address=wal;
+ try{a.answer=(await v1("/api/v1/ai/ask",post(body))).data;a.status=(await v1("/api/v1/ai/status")).data}catch(e){a.err=String(e.message||e)}
+ a.loading=false;render(true)}
+async function suggestAi(){
+ const a=state.ai;const goal=$("#aigoal").value;a.sugg=null;a.err="";
+ try{a.sugg=(await v1("/api/v1/ai/suggest-filters",post({goal}))).data}catch(e){a.err=String(e.message||e)}
+ render(true)}
+function renderAi(){
+ const a=state.ai;
+ if(!a.loaded)return`<div class="empty">Loading…</div>`;
+ const st=a.status;
+ const head=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">AI assistant</h3><div class="m" style="font-size:12px">Answers use ONLY FOMO's own data (stored and, if ticked, live). Numbers the model invents are detected and flagged. ${st?(st.enabled?`Model <b>${esc(st.model)}</b> · ${st.questions_today} questions today${st.daily_limit!=null?" of "+st.daily_limit:""}.`:"<b>Off</b>: set ANTHROPIC_API_KEY in .env to enable it."):""}</div></div>`;
+ if(st&&!st.enabled)return head+(a.err?`<div class="empty down">${esc(a.err)}</div>`:"");
+ const form=`<div class="card" style="margin-bottom:12px"><div class="sub"><input id="aiq" style="min-width:min(520px,100%)" placeholder="Ask about a token, a wallet or today's market" value="${esc(a.q||"")}"></div>
+  <div class="sub"><input id="aitok" placeholder="token address (optional)" style="min-width:260px"><input id="aiwal" placeholder="wallet address (optional)" style="min-width:260px"><select id="ailang"><option value="en">English</option><option value="fa">فارسی</option></select><label class="m"><input type="checkbox" id="ailive"> live token data</label><button class="seg" data-aiask="1" style="padding:6px 14px;cursor:pointer">${a.loading?"Thinking…":"Ask"}</button></div></div>`;
+ const ans=a.answer?`<div class="card" style="margin-bottom:12px"><div style="white-space:pre-wrap">${esc(a.answer.answer)}</div>${a.answer.warnings.map(w=>`<div class="down" style="font-size:12px;margin-top:6px">⚠ ${esc(w)}</div>`).join("")}<div class="m" style="font-size:11px;margin-top:6px">${a.answer.grounded?"✓ every number appears in the data given to the model":"✗ not fully grounded"} · data used: ${esc(a.answer.facts_summary.keys.join(", "))}</div></div>`:"";
+ const sug=`<div class="card"><h3 style="margin:0 0 6px">Suggest discovery filters</h3><div class="sub"><input id="aigoal" style="min-width:min(520px,100%)" placeholder="e.g. fresh tokens with several smart buyers and no risk flags"><button class="seg" data-aisuggest="1" style="padding:6px 14px;cursor:pointer">Suggest</button></div>${a.sugg?`<div class="m" style="font-size:12px">Validated filters (use with GET /api/v1/tokens):</div>${kvTable(a.sugg.filters)}${Object.keys(a.sugg.rejected).length?`<div class="m" style="font-size:12px">Rejected: ${esc(JSON.stringify(a.sugg.rejected))}</div>`:""}`:""}</div>`;
+ return head+form+(a.err?`<div class="empty down">${esc(a.err)}</div>`:"")+ans+sug}
+
+// ---- Settings: usage, presets, saved filters, favourites
+async function loadSettings(){
+ const s=state.st;s.err="";
+ try{
+  s.presets=(await v1("/api/v1/discovery/presets")).data;
+  s.filters=(await v1("/api/v1/discovery/filters")).data;s.favs=(await v1("/api/v1/favorites")).data;
+  try{s.usage=(await v1("/api/v1/auth/usage")).data}catch(e){s.usage=null}}
+ catch(e){s.err=String(e.message||e)}
+ s.loaded=true;if(state.tab==="settings")render(true)}
+function renderSettings(){
+ const s=state.st;
+ if(s.err)return`<div class="empty down">${esc(s.err)}</div>`;
+ if(!s.loaded)return`<div class="empty">Loading…</div>`;
+ const usage=s.usage?`<div class="wrap"><table><thead><tr><th class="l">Plan: ${esc(s.usage.plan)}${s.usage.unlimited?" (unlimited)":""}</th><th>Used</th><th>Limit</th></tr></thead><tbody>${Object.entries(s.usage.items).map(([k,v])=>`<tr><td class="l">${esc(k.replace(/_/g," "))}</td><td>${v.used}</td><td>${v.limit==null?"∞":v.limit}</td></tr>`).join("")}</tbody></table></div>`:`<div class="m" style="font-size:12px">Signed in as the local owner (no account): no limits apply.</div>`;
+ return`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Usage and limits</h3>${usage}</div>
+ <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Discovery presets</h3><div class="wrap"><table><tbody>${s.presets.presets.map(p=>`<tr><td class="l"><b>${esc(p.name)}</b></td><td class="l m">${esc(p.description)}</td><td class="l m"><code>${esc(JSON.stringify(p.params))}</code></td></tr>`).join("")}</tbody></table></div><div class="m" style="font-size:12px">Use one with <code>/api/v1/tokens?preset=NAME</code>.</div></div>
+ <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Saved filters</h3><div class="sub"><input id="sfname" placeholder="name"><input id="sfparams" style="min-width:min(420px,100%)" placeholder='{"min_liquidity_usd": 20000, "exclude_flagged": true}'><button class="seg" data-sfadd="1" style="padding:6px 14px;cursor:pointer">Save</button></div>${s.filters.length?`<div class="wrap"><table><tbody>${s.filters.map(f=>`<tr><td class="l"><b>${esc(f.name)}</b></td><td class="l m"><code>${esc(JSON.stringify(f.params))}</code></td><td><button class="seg" data-sfdel="${f.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No saved filters.</div>`}</div>
+ <div class="card"><h3 style="margin:0 0 8px">Favourite tokens</h3>${s.favs.length?`<div class="wrap"><table><tbody>${s.favs.map(f=>`<tr><td class="l"><b>${esc(f.symbol||short(f.address))}</b> <span class="m">${esc(f.chain)}</span></td><td class="l m">${esc(f.note||"")}</td><td><button class="seg" data-favdel="${esc(f.chain)}|${esc(f.address)}">Remove</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No favourites yet (add with POST /api/v1/favorites).</div>`}</div>`}
+
+async function loadBotExtras(){
+ const b=state.bp;if(!b.sel){b.msgs=[];b.health=null;return}
+ try{b.msgs=(await v1(`/api/v1/bots/${b.sel}/messages?limit=25`)).data;b.health=(await v1(`/api/v1/bots/${b.sel}/health`)).data}catch(e){b.msgs=[];b.health=null}}
+function botExtrasHtml(b){
+ const bot=b.list.find(x=>x.id===b.sel);if(!bot)return"";const cfg=bot.settings||{};
+ const settings=`<div class="card" style="margin:12px 0"><h3 style="margin:0 0 8px">Alert settings</h3>
+  <div class="sub"><input id="bsnet" placeholder="networks (sol,bsc)" value="${esc((cfg.networks||[]).join(","))}"><input id="bstypes" style="min-width:220px" placeholder="alert types (blank = all)" value="${esc((cfg.alert_types||[]).join(","))}"></div>
+  <div class="sub"><input id="bsscore" type="number" placeholder="min score" style="width:110px" value="${cfg.min_score??""}"><input id="bsliq" type="number" placeholder="min liquidity $" style="width:140px" value="${cfg.min_liquidity_usd??""}"><input id="bsvol" type="number" placeholder="min volume $" style="width:130px" value="${cfg.min_volume_usd??""}"><input id="bsrisk" type="number" placeholder="max risk score" style="width:130px" value="${cfg.max_risk_score??""}"><label class="m"><input type="checkbox" id="bspause" ${cfg.alerts_paused?"checked":""}> pause alerts</label><button class="seg" data-bssave="1" style="padding:6px 14px;cursor:pointer">Save settings</button></div>
+  <div class="m" style="font-size:12px">An alert whose liquidity / score / risk is unknown never passes a threshold you set.</div></div>`;
+ const h=b.health,l24=h?h.last_24h:null;
+ const hist=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Delivery history</h3>${l24?`<div class="m" style="font-size:12px;margin-bottom:6px">Last 24h: ${l24.sent} sent · ${l24.failed} retrying · ${l24.dead} gave up · ${l24.suppressed} suppressed by cooldown${h.top_errors.length?" · top error: "+esc(h.top_errors[0][0]):""}</div>`:""}${(b.msgs||[]).length?`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">User</th><th class="l">Kind</th><th class="l">Status</th><th>Tries</th><th class="l">Error</th><th></th></tr></thead><tbody>${b.msgs.map(m=>`<tr><td class="l m">${ago(m.at)}</td><td class="l">${esc(m.user)}</td><td class="l">${esc((m.kind||"").replace(/_/g," "))}${m.priority==="high"?" 🚨":""}</td><td class="l">${statusChip(m.status==="sent"?"passed":m.status==="suppressed"?"unknown":m.status==="failed"?"potential":"confirmed")} <span class="m">${esc(m.status)}</span></td><td>${m.attempts}</td><td class="l m">${esc(m.last_error||"")}</td><td>${m.status==="failed"||m.status==="dead"?`<button class="seg" data-msgretry="${m.id}">Retry</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No alerts delivered yet.</div>`}</div>`;
+ return settings+hist}
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
- const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,bots:renderBots,admin:renderAdmin,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,bots:renderBots,overview:renderOverview,clusters:renderClusters,lifecycle:renderLifecycle,compare:renderCompare,ai:renderAi,settings:renderSettings,admin:renderAdmin,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
- if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline()}}
+ if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline();drawRisk()}}
  const st=state.data.status,tg=state.data.tg;
  const age=a=>a==null?"waiting":a+"s ago";
  const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");
@@ -614,7 +771,7 @@ async function load(){
 
 document.addEventListener("click",async e=>{
  const t=e.target;
- const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();if(state.tab==="bots")loadBots();if(state.tab==="admin")loadAdmin();return}
+ const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();if(state.tab==="bots")loadBots();if(state.tab==="overview")loadOverview();if(state.tab==="clusters")loadClusters();if(state.tab==="lifecycle")loadLifecycle();if(state.tab==="ai")loadAi();if(state.tab==="settings")loadSettings();if(state.tab==="admin")loadAdmin();return}
  const ch=t.closest("[data-chain]");if(ch){state.chain=ch.dataset.chain;return render()}
  const sub=t.closest("[data-sub]");if(sub){state.sub=sub.dataset.sub;return render()}
  const win=t.closest("[data-win]");if(win){state.window=+win.dataset.win;return load()}
@@ -636,6 +793,15 @@ document.addEventListener("click",async e=>{
  const ws=t.closest("[data-wsort]");if(ws){state.w.sort=ws.dataset.wsort;return loadWalletList()}
  if(t.closest("[data-moretrades]"))return moreTrades();
  if(t.closest("[data-btrun]"))return runBacktest();
+ const lcs=t.closest("[data-lcstage]");if(lcs){state.lc.stage=lcs.dataset.lcstage;return loadLifecycle()}
+ if(t.closest("[data-cmprun]")){state.cmp.q=$("#cmpq").value.trim();state.cmp.live=$("#cmplive").checked;return runCompare()}
+ if(t.closest("[data-aiask]")){state.ai.q=$("#aiq").value;return askAi()}
+ if(t.closest("[data-aisuggest]"))return suggestAi();
+ if(t.closest("[data-sfadd]")){let params;try{params=JSON.parse($("#sfparams").value)}catch(e){return toast("Parameters must be JSON")}const n=$("#sfname").value;return(async()=>{try{await v1("/api/v1/discovery/filters",post({name:n,params}));toast("Filter saved")}catch(e){toast(String(e.message||e))}loadSettings()})()}
+ const sfd=t.closest("[data-sfdel]");if(sfd)return(async()=>{try{await v1(`/api/v1/discovery/filters/${sfd.dataset.sfdel}`,{method:"DELETE"})}catch(e){toast(String(e.message||e))}loadSettings()})();
+ const fvd=t.closest("[data-favdel]");if(fvd){const[c,a]=fvd.dataset.favdel.split("|");return(async()=>{try{await v1(`/api/v1/favorites/${c}/${a}`,{method:"DELETE"})}catch(e){toast(String(e.message||e))}loadSettings()})()}
+ if(t.closest("[data-bssave]")){const num=id=>{const v=$(id).value;return v===""?undefined:+v},list=id=>$(id).value.split(",").map(x=>x.trim()).filter(Boolean);const cfg={networks:list("#bsnet"),alert_types:list("#bstypes"),min_score:num("#bsscore"),min_liquidity_usd:num("#bsliq"),min_volume_usd:num("#bsvol"),max_risk_score:num("#bsrisk"),alerts_paused:$("#bspause").checked};Object.keys(cfg).forEach(k=>{if(cfg[k]===undefined||(Array.isArray(cfg[k])&&!cfg[k].length)||cfg[k]===false)delete cfg[k]});return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/settings`,post({settings:cfg},"PATCH")),"Settings saved")}
+ const mrt=t.closest("[data-msgretry]");if(mrt)return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/messages/${mrt.dataset.msgretry}/retry`,{method:"POST"}),"Queued for retry");
  if(t.closest("[data-adlogin]")){const un=$("#adun").value,pw=$("#adpw").value;$("#adpw").value="";return(async()=>{try{const r=await v1("/api/v1/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:un,password:pw})});sessionStorage.setItem(tokenKey,r.data.token);toast("Signed in");state.ad.newToken="";await loadAdmin()}catch(e){toast(String(e.message||e))}})()}
  if(t.closest("[data-adlogout]"))return(async()=>{try{await v1("/api/v1/auth/logout",{method:"POST"})}catch(e){}sessionStorage.removeItem(tokenKey);state.ad.newToken="";await loadAdmin()})();
  if(t.closest("[data-adtoken]")){const n=$("#adtname").value;return adminAction(async()=>{const r=await v1("/api/v1/auth/tokens",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:n})});state.ad.newToken=r.data.token},"Key created")}
@@ -652,7 +818,7 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-bpuadd]")){const d=$("#bpudays").value;return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/users`,post({username:$("#bpuname").value,level:$("#bpulevel").value,days:d?+d:null})),"User allowed: they must open the bot and send /start")}
  const bpl=t.closest("[data-bplevel]");if(bpl){const[u,l]=bpl.dataset.bplevel.split("|");return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/users/${encodeURIComponent(u)}`,post({level:l},"PATCH")))}
  const bpu=t.closest("[data-bpudel]");if(bpu)return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/users/${encodeURIComponent(bpu.dataset.bpudel)}`,{method:"DELETE"}),"Access revoked");
- if(t.closest("[data-bpradd]")){const kind=$("#bprkind").value,raw=$("#bprparam").value.trim(),ch=$("#bprchain").value.trim().toLowerCase();const params={};if(raw)params[kind==="early_entry"?"min_score":"min_level"]=kind==="early_entry"?+raw:raw;if(ch)params.chains=[ch];return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/rules`,post({name:kind,kind,params})),"Rule created")}
+ if(t.closest("[data-bpradd]")){const kind=$("#bprkind").value,raw=$("#bprparam").value.trim(),ch=$("#bprchain").value.trim().toLowerCase();const params={};raw.split(",").map(x=>x.trim()).filter(Boolean).forEach(kv=>{const[k,v]=kv.split("=");if(k&&v!==undefined)params[k.trim()]=(v.trim()!==""&&!isNaN(+v))?+v:v.trim()});if(ch)params.chains=[ch];const cd=$("#bprcool").value;return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/rules`,post({name:kind,kind,params,priority:$("#bprprio").value,cooldown_minutes:cd?+cd:0})),"Rule created")}
  const bpr=t.closest("[data-bprdel]");if(bpr)return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/rules/${bpr.dataset.bprdel}`,{method:"DELETE"}),"Rule deleted");
  const bd=t.closest("[data-btdays]");if(bd){state.sg.days=+bd.dataset.btdays;state.sg.bt=null;return render(true)}
  const ek=t.closest("[data-eekind]");if(ek){state.ee.kind=ek.dataset.eekind;state.ee.loaded=false;render(true);return loadEarly()}

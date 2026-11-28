@@ -24,10 +24,12 @@ Errors use the same envelope with `data: null` and a stable machine-readable cod
 |---|---|---|
 | 401 | `unauthorized` | API keys are configured and the request has none / a wrong one |
 | 403 | `api_key_required` | no keys configured and the caller is not on this machine (or came through a proxy) |
+| 403 | `registration_disabled` | self-service sign-up is closed (the default) |
 | 403 | `forbidden` | the account's role is not allowed to do this |
 | 404 | `not_found` | unknown token / not on the watchlist |
 | 422 | `validation_error` | bad parameter (`details` lists every field) |
-| 429 | `rate_limited` | the data provider (GMGN) asked us to slow down |
+| 429 | `rate_limited` | the data provider (GMGN) asked us to slow down, or a login / sign-up / daily AI limit was reached |
+| 503 | `ai_not_configured` | the AI layer needs `ANTHROPIC_API_KEY` |
 | 503 | `provider_unavailable` | the required provider is disabled or down |
 | 500 | `internal_error` | unexpected; details are in the server log only, never in the response |
 
@@ -110,6 +112,29 @@ values are `null`, never invented, and endpoints list their known limitations.
 | `GET/POST /api/v1/auth/tokens`, `DELETE .../tokens/{id}` | my API keys (secret shown once) |
 | `GET/POST /api/v1/admin/users`, `PATCH/DELETE .../users/{id}` | accounts: create, role, disable, reset password, delete (admin only) |
 | `GET /api/v1/admin/stats`, `GET /api/v1/admin/audit` | counts and schema state / audit log (admin only) |
+
+### Round 2 additions
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/v1/wallets/ranking?window=` | wallets ranked by COMPUTED performance (rank score with components; volume never used; thin data excluded and counted) |
+| `GET /api/v1/wallets/{address}/behavior` | trading style, accumulating / distributing tokens, behaviour change (30d vs prior 30d), anomalies |
+| `GET /api/v1/tokens/{address}/intelligence?live=` | the token page: info, FDV, buy/sell counts, 17 risk checks, smart money, lifecycle + history, signals, early entries, data quality, what is missing |
+| `GET /api/v1/tokens/{address}/lifecycle/history`, `GET /api/v1/lifecycle/changes` | stored stage changes of one token / of all tokens |
+| `GET /api/v1/compare/tokens?items=chain:addr,...` | side-by-side comparison of up to 6 tokens |
+| `GET /api/v1/tokens` (extended) | filters: `max_market_cap_usd`, `min_volume_usd`, `min_holders`, `max_age_hours`, `min_buy_sell_ratio`, `min_smart_buyers`, `min_smart_level`, `min_net_inflow_usd`, `max_rug_ratio`, `exclude_flagged`, `lifecycle`, `preset`, `saved` - `meta.filters_applied` and `dropped_missing` say what happened |
+| `GET /api/v1/discovery/presets`, `GET/POST/DELETE /api/v1/discovery/filters` | presets and per-account saved filters |
+| `GET/POST/DELETE /api/v1/favorites` | per-account favourite tokens |
+| `PATCH /api/v1/bots/{id}/settings` | per-bot networks, alert types, min score / liquidity / volume, max risk, pause |
+| `GET /api/v1/bots/{id}/messages`, `POST .../messages/{id}/retry`, `GET .../health` | delivery history, manual retry, 24h delivery health |
+| `PATCH /api/v1/bots/{id}/rules/{rule_id}` | pause / resume one rule (rules also take `priority` and `cooldown_minutes`; 9 kinds) |
+| `POST /api/v1/auth/register` | self-service sign-up (403 unless `REGISTRATION_ENABLED=true`; 5 attempts/hour/address) |
+| `GET /api/v1/auth/usage` | my plan, limits and usage |
+| `GET /api/v1/providers/health` | success rate, latency, failures and failovers per data provider |
+| `GET /api/v1/ai/status`, `POST /api/v1/ai/ask`, `GET /api/v1/ai/daily-summary`, `GET /api/v1/ai/token/{a}/summary`, `GET /api/v1/ai/wallet/{a}/summary`, `POST /api/v1/ai/suggest-filters` | grounded AI layer (503 `ai_not_configured` without a key) - see `docs/ai.md` |
+
+Signals now carry 15m / 1h / 6h / 24h / 7d outcomes plus liquidity, market cap, risk score, wallets and data sources captured at signal time; accuracy and
+backtest add `by_chain`, `by_signal_type`, `false_positive_rate` and `rug_like_share`.
 
 `chain` is optional for wallets known on exactly one chain; an address known on several returns `422 ambiguous_chain`.
 

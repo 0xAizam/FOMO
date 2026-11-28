@@ -240,6 +240,12 @@ DexScreener boosts ────────────────────�
 `scripts/run_worker.py` collects, scores, stores and alerts (a lock allows only one worker).
 `app/api/main.py` serves the dashboard. `scripts/app.py` starts both and opens the window.
 
+## Round 2 (extended specification)
+
+Wallet behaviour and ranking, token page with 17 risk checks, lifecycle history, richer signals, discovery presets and saved filters, per-bot settings, a 9-kind alert engine
+with cooldown / priority / retries, plans and usage limits, provider health with failover, a grounded AI layer (needs `ANTHROPIC_API_KEY`) and six new dashboard pages. The honest
+status of every item - including what is still missing because no provider gives the data - is in [`docs/audit.md`](docs/audit.md).
+
 ## Accounts, tenants, admin and PostgreSQL (phase 5)
 
 Accounts with roles and hashed sessions / API keys, per-account bot isolation, an admin panel with audit log, a SQLite -> PostgreSQL copy tool and a PostgreSQL CI job - see `docs/deployment.md`.
@@ -286,6 +292,8 @@ Each phase shipped with tests and docs; nothing healthy was removed.
 | Telegram platform | [`docs/telegram_platform.md`](docs/telegram_platform.md) |
 | Accounts, deployment, PostgreSQL | [`docs/deployment.md`](docs/deployment.md) |
 | Security review | [`docs/security.md`](docs/security.md) |
+| AI layer | [`docs/ai.md`](docs/ai.md) |
+| Audit of what works and what does not | [`docs/audit.md`](docs/audit.md) |
 
 ## Legacy: FOMO whale tracker (off by default)
 

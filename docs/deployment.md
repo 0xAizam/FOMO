@@ -19,6 +19,19 @@ with a per-user salt and need 10+ characters. Five wrong passwords lock an accou
 the same answer. Changing or resetting a password, or disabling an account, ends its sessions. Logins, account changes and bot
 additions/removals are recorded in the audit log (`/api/v1/admin/audit`) - never with secrets.
 
+### Plans, limits and sign-up
+`REGISTRATION_ENABLED=true` opens `POST /api/v1/auth/register` (always a free `user` account, 5 attempts per hour per address). Otherwise an administrator creates
+accounts. `users.plan` is `free` or `premium` (an administrator sets it with `PATCH /api/v1/admin/users/{id}`); premium gets `PREMIUM_LIMIT_MULTIPLIER` times
+`MAX_BOTS_PER_USER`, `MAX_RULES_PER_BOT`, `MAX_SAVED_FILTERS_PER_USER`, `MAX_FAVORITES_PER_USER` and `AI_QUESTIONS_PER_DAY`. Administrators and the local owner are never limited.
+`GET /api/v1/auth/usage` shows the account's usage. Logins are limited to 30 attempts per 10 minutes per address on top of the per-account lockout. Adding a plan means adding
+its name and multiplier in `app/services/plans.py`. The watchlist is still global (favourites, saved filters and bots are per account).
+
+### Docker
+`docker compose up --build` starts the API, the worker, PostgreSQL and Redis (`POSTGRES_PASSWORD` is required - there is no default). The `runtime` volume holds the
+GMGN rate-limit state and the bot-token encryption key and is shared by the API and the worker; `pgdata` holds the database. The image runs as an unprivileged user,
+has a health check and never contains `.env` (see `.dockerignore`). Create the first admin with
+`docker compose exec app python scripts/manage.py create-user NAME --role admin`. The compose file has not been built on the development machine (no Docker there).
+
 ### Exposing the app beyond this machine
 1. Put it behind HTTPS (a reverse proxy such as Caddy or nginx). Example Caddy:
    ```text
