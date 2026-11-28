@@ -173,11 +173,17 @@ function renderAlerts(){
   <td class="l ${a.sent_at?"up":"m"}">${a.sent_at?"sent":"—"}</td>
   <td class="l">${p.address?`<a href="${gmgn(p.chain||"sol",p.address)}" target="_blank" rel="noopener">GMGN↗</a> · <a href="${dex(p.chain||"sol",p.address)}" target="_blank" rel="noopener">Dex↗</a>`:""}</td></tr>`}).join("")}</tbody></table></div>`}
 
+function signalsBlock(){
+ const sig=(state.data.alerts||[]).filter(a=>a.alert_type==="GMGN_WATCH_SIGNAL").slice(0,8);
+ const head=`<div class="card" style="margin-bottom:12px"><b>📡 Dump-then-pump signals</b> <span class="m" style="font-size:12px">— a red candle then a green one of at least 10% on 5m / 15m / 1h / 4h, checked for every watchlist token</span>`;
+ if(!sig.length)return head+`<div class="m" style="margin-top:6px">No signals yet.</div></div>`;
+ return head+sig.map(a=>{const p=a.payload||{};return`<div style="margin-top:6px"><span class="chip good">${esc(p.resolution||"")}</span> ${esc(p.text||"")} <span class="m">${ago(a.created_at)}</span> <a href="${gmgn(p.chain||"sol",p.address)}" target="_blank" rel="noopener">GMGN↗</a></div>`}).join("")+`</div>`}
+
 function renderWatch(){
  const rows=state.data.watch;
  const form=`<div class="sub"><input type="search" id="wq" style="min-width:min(460px,100%)" placeholder="Add any token to the watchlist by contract address…"><button class="btn" id="wadd">＋ Add</button><span class="m" style="font-size:12px">It is checked for safety first; re-checked every 5 minutes after that.</span></div>`;
- if(!rows.length)return form+`<div class="empty">Pin tokens with ☆ in Hot Tokens, or paste a contract above.</div>`;
- return form+`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Δ 5m</th><th>Δ 1h</th><th>Mkt cap</th><th>Liquidity</th><th>Smart</th><th>Checked</th><th class="l"></th></tr></thead><tbody>${rows.map(w=>`<tr>
+ if(!rows.length)return form+signalsBlock()+`<div class="empty">Pin tokens with ☆ in Hot Tokens, or paste a contract above.</div>`;
+ return form+signalsBlock()+`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Δ 5m</th><th>Δ 1h</th><th>Mkt cap</th><th>Liquidity</th><th>Smart</th><th>Checked</th><th class="l"></th></tr></thead><tbody>${rows.map(w=>`<tr>
   <td class="l"><span class="sym">${esc(w.symbol||short(w.address))}</span><span class="chain">${esc(w.chain)}</span></td><td>${w.price_usd==null?"—":"$"+Number(w.price_usd).toPrecision(4)}</td>
   <td>${pct(w.change_5m)}</td><td>${pct(w.change_1h)}</td><td>${money(w.market_cap_usd)}</td><td>${money(w.liquidity_usd)}</td><td>${w.smart_degen_count??"—"}</td><td class="m">${ago(w.refreshed_at)}</td>
   <td class="l"><a href="${gmgn(w.chain,w.address)}" target="_blank" rel="noopener">GMGN↗</a> <button class="btn" data-unwatch="${esc(w.chain)}|${esc(w.address)}">remove</button></td></tr>`).join("")}</tbody></table></div>`}

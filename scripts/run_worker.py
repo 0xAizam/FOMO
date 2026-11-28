@@ -24,6 +24,7 @@ from app.services.gmgn_service import enrich_wallets  # noqa: E402
 from app.services.ingestion_service import IngestionService  # noqa: E402
 from app.services.onchain_service import scan_wallets  # noqa: E402
 from app.services.smart_money import refresh_smart_money  # noqa: E402
+from app.services.watch_signals import SignalScanner  # noqa: E402
 from app.services.watchlist_service import refresh_watchlist  # noqa: E402
 from app.telegram.bot import TelegramHub  # noqa: E402
 from app.utils.logging import configure_logging  # noqa: E402
@@ -81,6 +82,8 @@ async def run() -> None:
     last_smart_money = 0.0
     last_discovery = 0.0
     last_watchlist = 0.0
+    last_signals = 0.0
+    scanner = SignalScanner()
     last_fomo_site = 0.0
     try:
         while True:
@@ -155,6 +158,17 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("watchlist refresh failed; skipping this window")
                         last_watchlist = time.monotonic()
+                    if time.monotonic() - last_signals >= 20:
+                        try:
+                            sig = await scanner.scan(session, settings, gmgn_client, alert_service)
+                            if sig["checked"] or sig["signals"]:
+                                LOGGER.info(
+                                    "Watch signals: %s candle checks, %s signals, %s errors",
+                                    sig["checked"], sig["signals"], sig["errors"],
+                                )
+                        except Exception:
+                            LOGGER.exception("watch-signal scan failed; skipping this window")
+                        last_signals = time.monotonic()
                     # Commit immediately: alerts and trades must reach the API
                     # without waiting for the multi-minute on-chain scan that
                     # follows in the same loop iteration.

@@ -144,7 +144,7 @@ def format_alert_row(alert: Any) -> str:
 
 
 def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
-    icon = {"GMGN_SMART_MONEY": "🧠", "GMGN_HOT_TOKEN": "🔥", "GMGN_WATCHLIST_MOVE": "⭐"}.get(alert_type, "🔔")
+    icon = {"GMGN_SMART_MONEY": "🧠", "GMGN_HOT_TOKEN": "🔥", "GMGN_WATCHLIST_MOVE": "⭐", "GMGN_WATCH_SIGNAL": "📡"}.get(alert_type, "🔔")
     title = alert_type.replace("GMGN_", "").replace("_", " ")
     lines = [f"{icon} <b>{escape(title)}</b>", escape(str(payload.get("text") or ""))]
     if payload.get("address"):

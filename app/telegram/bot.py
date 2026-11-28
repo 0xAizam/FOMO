@@ -42,6 +42,7 @@ HELP = (
     "/feed — latest smart-money trades\n"
     "/alerts — recent alerts\n"
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
+    "/signals — recent watchlist dump-then-pump signals\n"
     "/chart &lt;contract&gt; [5m|15m|1h] — candlestick charts + trend read\n"
     "/watch &lt;contract&gt; — add any token to your watchlist · /unwatch &lt;contract&gt;\n"
     "/watchlist — your pinned tokens\n"
@@ -161,6 +162,22 @@ class TelegramHub:
                 sent = True
             except Exception as exc:
                 LOGGER.warning("Telegram send to %s failed: %s", chat, type(exc).__name__)
+        return sent
+
+    async def send_photo(self, png: bytes, caption: str = "") -> bool:
+        """Broadcast an image (e.g. a chart) to every registered, un-muted chat."""
+        if not self.enabled:
+            return False
+        from aiogram.types import BufferedInputFile
+
+        sent = False
+        bot = self._get_bot()
+        for chat in [c for c in self.chats if c not in self.muted]:
+            try:
+                await bot.send_photo(chat, BufferedInputFile(png, filename="chart.png"), caption=caption[:1000])
+                sent = True
+            except Exception as exc:
+                LOGGER.warning("Telegram photo to %s failed: %s", chat, type(exc).__name__)
         return sent
 
     # ---- data helpers ----
@@ -437,6 +454,23 @@ class TelegramHub:
             lines.append("<i>Description of the candles only, not a prediction or advice.</i>")
             lines.append(token_links(found["chain"], found["address"]))
             await message.answer("\n".join(lines)[:4000])
+
+        @router.message(Command("signals"))
+        async def signals(message: Message) -> None:
+            if not await guard(message):
+                return
+            s = self.settings
+            async with self._session_factory() as session:
+                rows = (await session.scalars(
+                    select(Alert).where(Alert.alert_type == "GMGN_WATCH_SIGNAL").order_by(Alert.created_at.desc()).limit(8)
+                )).all()
+            lines = [
+                "<b>📡 Watchlist signals</b>",
+                f"Rule: red candle ≤ -{s.watch_signal_dump_pct:g}% then green candle ≥ +{s.watch_signal_pump_pct:g}% "
+                f"on {', '.join(s.watch_signal_timeframe_list)}.",
+            ]
+            lines += [format_alert_row(a) for a in rows] or ["No signals yet."]
+            await message.answer("\n".join(lines))
 
         @router.message(Command("watch"))
         async def watch(message: Message, command: CommandObject) -> None:

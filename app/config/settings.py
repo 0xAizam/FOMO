@@ -79,6 +79,20 @@ class Settings(BaseSettings):
     gmgn_holdings_limit: int = Field(default=50, ge=1, le=200)
     gmgn_market_row_limit: int = Field(default=30, ge=1, le=100)
     gmgn_default_chain: str = "sol"
+    # Watchlist signals: a red candle of at least `dump` % followed by a green candle of at
+    # least `pump` % (open -> close) on any of the listed timeframes.
+    watch_signals_enabled: bool = True
+    watch_signal_timeframes: str = "5m,15m,1h,4h"
+    watch_signal_dump_pct: float = Field(default=10.0, gt=0, le=95)
+    watch_signal_pump_pct: float = Field(default=10.0, gt=0, le=1000)
+    # Max candle requests per worker pass (GMGN is rate limited).
+    watch_signal_budget: int = Field(default=6, ge=1, le=40)
+
+    @property
+    def watch_signal_timeframe_list(self) -> list[str]:
+        allowed = ("5m", "15m", "1h", "4h")
+        wanted = [t.strip().lower() for t in self.watch_signal_timeframes.split(",") if t.strip()]
+        return [t for t in dict.fromkeys(wanted) if t in allowed] or ["5m", "15m", "1h"]
     # Minimum seconds between background GMGN requests (interactive lookups use ~1 s).
     gmgn_background_spacing_seconds: float = Field(default=1.6, ge=1.05)
     # Watchlist: pinned tokens are re-queried on this clock (default 5 minutes).

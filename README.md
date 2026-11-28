@@ -61,6 +61,18 @@ the bot and the worker (pausing automatically if GMGN asks for it).
   **describes the candles** – it is not a prediction or advice. New tokens have few candles, so their
   charts are short.
 
+### Watchlist signals (dump-then-pump)
+
+Every token on your watchlist is watched on the **5m, 15m, 1h and 4h** candles. When a candle falls
+by at least **10 %** (open → close) and the **very next candle rises by at least 10 %**, you get a
+`WATCH SIGNAL` alert on the dashboard and in Telegram, with the chart image of that timeframe. Each
+pump candle alerts once (it says whether the candle is still forming or already closed). Thresholds and
+timeframes are in `.env` (`WATCH_SIGNAL_DUMP_PCT`, `WATCH_SIGNAL_PUMP_PCT`, `WATCH_SIGNAL_TIMEFRAMES`);
+`/signals` in Telegram shows the rule and the latest signals, the Watchlist tab shows them too.
+GMGN limits requests, so big watchlists are checked round-robin (`WATCH_SIGNAL_BUDGET`; 5m is checked
+about every minute, 4h about every 30 minutes). Tokens on networks GMGN has no candles for (Elysium) are skipped.
+A pattern is a description of what just happened, not a prediction.
+
 ### Signals used
 
 | Signal | Source | Key |
@@ -304,6 +316,17 @@ Robinhood Chain و Elysium. خروجی در یک **اپ دسکتاپ**، یک **
 * **تحلیل روند:** جهت کندل‌های اخیر، تغییر از ابتدای بازه، فاصله تا سقف، افزایش/کاهش حجم، شکست سقف یا کف،
   رشتهٔ کندل‌های هم‌رنگ و سایهٔ بلند بالایی. فقط **آنچه روی کندل‌ها دیده می‌شود را توصیف می‌کند**؛ پیش‌بینی یا
   توصیهٔ مالی نیست. توکن‌های تازه کندل کمی دارند و چارتشان کوتاه است.
+
+## سیگنال واچ‌لیست (دامپ و سپس پامپ)
+
+هر توکنِ واچ‌لیست روی کندل‌های **۵ دقیقه، ۱۵ دقیقه، ۱ ساعت و ۴ ساعت** بررسی می‌شود. وقتی یک کندل
+حداقل **۱۰٪** نزول کند (باز → بسته) و **کندل بعدی بلافاصله حداقل ۱۰٪ پامپ کند**، یک هشدار `WATCH SIGNAL`
+در داشبورد و تلگرام می‌آید، همراه با تصویر چارت همان بازه. برای هر کندل پامپ فقط یک‌بار هشدار می‌دهد
+(و می‌گوید کندل هنوز در حال تشکیل است یا بسته شده). آستانه‌ها و بازه‌ها در `.env` هستند
+(`WATCH_SIGNAL_DUMP_PCT` و `WATCH_SIGNAL_PUMP_PCT` و `WATCH_SIGNAL_TIMEFRAMES`). دستور `/signals` در تلگرام
+قانون و آخرین سیگنال‌ها را نشان می‌دهد و تب Watchlist هم آن‌ها را نمایش می‌دهد. چون GMGN سقف درخواست دارد،
+واچ‌لیست‌های بزرگ نوبتی بررسی می‌شوند. توکن‌های شبکه‌هایی که GMGN کندل ندارد (Elysium) رد می‌شوند.
+این الگو فقط توصیف چیزی است که همین الان رخ داده و پیش‌بینی نیست.
 
 ## نصب روی ویندوز (ساده‌ترین راه)
 
