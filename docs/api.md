@@ -81,9 +81,17 @@ values are `null`, never invented, and endpoints list their known limitations.
 | `GET /api/v1/wallets/{address}/cluster` | the cluster a wallet belongs to |
 | `POST /api/v1/clusters/refresh` | rebuild clusters now |
 
+### Signal Intelligence (phase 3) - see `docs/signals.md`
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/v1/signals` | stored consensus signals with outcomes (`chain`, `token`, `level`, `status`, `since`, `cost_pct`) |
+| `GET /api/v1/signals/accuracy?days=` | hit rates of live signals incl. no-data and worst-case bound |
+| `GET /api/v1/signals/backtest` | no-look-ahead replay of the stored history with baseline and lift |
+
 `chain` is optional for wallets known on exactly one chain; an address known on several returns `422 ambiguous_chain`.
 
-Planned (later phases, same rules): `/signals`, `/signals/backtest`,
+Planned (later phases, same rules):
 `/bots`, `/bots/{id}/users`, `/users`.
 
 ## Examples

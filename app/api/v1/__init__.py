@@ -4,11 +4,13 @@ from fastapi import APIRouter
 
 from app.api.v1.intelligence import router as intelligence_router
 from app.api.v1.routes import router as core_router
+from app.api.v1.signals import router as signals_router
 from app.api.v1.wallets import router as wallets_router
 
 router = APIRouter()
 router.include_router(core_router)
 router.include_router(wallets_router)
 router.include_router(intelligence_router)
+router.include_router(signals_router)
 
 __all__ = ["router"]

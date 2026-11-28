@@ -392,6 +392,39 @@ class WalletClusterMember(Base):
     __table_args__ = (UniqueConstraint("chain", "wallet", name="uq_wallet_cluster_member"), Index("ix_wcm_cluster", "cluster_id"))
 
 
+class Signal(Base):
+    """A stored consensus signal and, once horizons mature, what the price did after it."""
+
+    __tablename__ = "signals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    signal_key: Mapped[str] = mapped_column(String(300), unique=True)
+    kind: Mapped[str] = mapped_column(String(20), default="consensus")
+    chain: Mapped[str] = mapped_column(String(20))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    level: Mapped[str] = mapped_column(String(15))
+    score: Mapped[Decimal] = mapped_column(Numeric(6, 2))
+    independent_buyers: Mapped[int]
+    entry_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    entry_price_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    price_1h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    price_6h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    price_24h: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    max_price_after: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    min_price_after: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    evaluated_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | partial | complete | nodata
+    payload: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (
+        Index("ix_signals_token", "chain", "token_address", "detected_at"),
+        Index("ix_signals_detected", "detected_at"),
+        Index("ix_signals_status", "status"),
+    )
+
+
 class FeedSnapshot(Base):
     """Latest computed feed (e.g. hot tokens) shared between worker and API."""
 

@@ -80,8 +80,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
-const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
+const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
 const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
@@ -483,10 +483,47 @@ function drawTimeline(){
    ${t.data.wallet_balance_changes.length?`<div class="wrap" style="margin-top:8px"><table><thead><tr><th class="l">Wallet</th><th>Net flow</th><th>Bought</th><th>Sold</th><th>Trades</th></tr></thead><tbody>${t.data.wallet_balance_changes.slice(0,8).map(c=>`<tr class="row" data-wopen="${esc(t.data.chain)}|${esc(c.wallet)}"><td class="l"><code>${esc(short(c.wallet))}</code></td><td class="${pnlCls(c.net_usd)}">${usd(c.net_usd)}</td><td>${usd(c.bought_usd)}</td><td>${usd(c.sold_usd)}</td><td>${c.trades}</td></tr>`).join("")}</tbody></table></div>`:""}`}
  box.innerHTML=`<div class="sub"><div class="seg">${tabs}</div></div>${body}`}
 
+
+async function loadSignals(){
+ const g=state.sg;g.err="";
+ try{
+  const [l,a]=await Promise.all([v1(`/api/v1/signals?limit=100${state.chain!=="all"?"&chain="+state.chain:""}`),v1("/api/v1/signals/accuracy?days=30")]);
+  g.rows=l.data;g.meta=l.meta;g.acc=a.data}
+ catch(e){g.err=String(e.message||e)}
+ g.loaded=true;if(state.tab==="signals")render(true)}
+
+async function runBacktest(){
+ const g=state.sg;g.btLoading=true;g.btErr="";if(state.tab==="signals")render(true);
+ try{const d=await v1(`/api/v1/signals/backtest?days=${g.days}${state.chain!=="all"?"&chain="+state.chain:""}`);g.bt=d.data}
+ catch(e){g.btErr=String(e.message||e);g.bt=null}
+ g.btLoading=false;if(state.tab==="signals")render(true)}
+
+function horizonTable(by,base,lift){
+ const r=(v,d=0)=>v==null?"—":(v*100).toFixed(d)+"%";
+ return`<div class="wrap"><table><thead><tr><th class="l">Horizon</th><th>Signals</th><th>Evaluated</th><th>No data</th><th>Win rate</th><th>Worst case*</th>${base?"<th>Baseline</th><th>Lift</th>":""}<th>Mean</th><th>Median</th></tr></thead><tbody>${Object.entries(by).map(([h,x])=>`<tr><td class="l"><b>${h}</b></td><td>${x.signals}</td><td>${x.evaluated}</td><td>${x.nodata}</td><td>${r(x.win_rate)}</td><td>${r(x.win_rate_floor)}</td>${base?`<td>${r(base[h].win_rate)}</td><td>${lift[h]==null?"—":(lift[h]>=0?"+":"")+(lift[h]*100).toFixed(0)+" pt"}</td>`:""}<td>${r(x.mean_return,1)}</td><td>${r(x.median_return,1)}</td></tr>`).join("")}</tbody></table></div><div class="m" style="font-size:12px">*Worst case counts signals without data as losses (survivorship bound). Returns are net of the stated round-trip cost.</div>`}
+
+function signalsTable(rows){
+ const ret=v=>v==null?'<span class="m">—</span>':`<span class="${v>=0?"up":"down"}">${(v*100).toFixed(0)}%</span>`;
+ return`<div class="wrap"><table><thead><tr><th class="l">Token</th><th class="l">Detected</th><th class="l">Level</th><th>Score</th><th>Voters</th><th>Entry</th><th>+1h</th><th>+6h</th><th>+24h</th><th>Worst drop</th><th class="l">Status</th></tr></thead><tbody>${rows.map(x=>`<tr title="${esc((x.reasons||[]).join(" | "))}"><td class="l"><b>${esc(x.token_symbol||short(x.token_address))}</b> <a href="${gmgn(x.chain,x.token_address)}" target="_blank" rel="noopener">↗</a></td><td class="l m">${ago(x.detected_at)}</td><td class="l">${esc(x.level.replace("_"," "))}</td><td><span class="heat ${heatCls(x.score)}">${x.score.toFixed(0)}</span></td><td>${x.independent_buyers}</td><td>${x.entry_price==null?"—":Number(x.entry_price).toPrecision(4)}</td><td>${ret(x.return_1h)}</td><td>${ret(x.return_6h)}</td><td>${ret(x.return_24h)}</td><td>${ret(x.max_drawdown)}</td><td class="l m">${esc(x.status)}</td></tr>`).join("")}</tbody></table></div>`}
+
+function renderSignals(){
+ const g=state.sg;
+ const head=`<div class="sub"><span class="m" style="font-size:12px">A signal is stored when several INDEPENDENT smart wallets (one vote per cluster, weighted by track record) buy the same token. Outcomes fill in as 1h/6h/24h horizons mature.</span></div>`;
+ if(g.err)return head+`<div class="empty down">${esc(g.err)}</div>`;
+ if(!g.loaded)return head+`<div class="empty">Loading…</div>`;
+ const acc=g.acc;
+ const accHtml=acc&&acc.total?`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Live accuracy (last 30 days · ${acc.total} signals · ${acc.by_status.pending} pending, ${acc.by_status.nodata} without data)</h3>${horizonTable(acc.by_horizon)}</div>`:`<div class="empty">No signals stored yet. They appear when the worker sees enough independent smart wallets buying one token.</div>`;
+ const bt=g.bt;
+ const btHtml=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Backtest on stored history</h3>
+  <div class="sub"><div class="seg">${[7,14,30].map(d=>`<button data-btdays="${d}" class="${g.days===d?"on":""}">${d} days</button>`).join("")}</div><button class="seg" data-btrun="1" style="padding:6px 14px;cursor:pointer">${g.btLoading?"Running…":"Run backtest"}</button></div>
+  ${g.btErr?`<div class="empty down">${esc(g.btErr)}</div>`:""}
+  ${bt?`<div class="m" style="font-size:12px;margin:6px 0">${bt.signals_found} signals over ${bt.coverage.tokens_replayed}/${bt.coverage.tokens_in_history} tokens · history ${bt.coverage.history_days} days (asked ${bt.coverage.requested_days}) · ${bt.baseline_points} baseline points</div>${horizonTable(bt.summary.by_horizon,bt.summary.baseline,bt.summary.lift_vs_baseline)}<ul class="m" style="font-size:12px">${bt.method.map(m=>`<li>${esc(m)}</li>`).join("")}${bt.limitations.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>`:`<div class="m" style="font-size:12px">Replays the stored smart-money history without look-ahead and compares signals with a baseline.</div>`}</div>`;
+ return head+accHtml+btHtml+(g.rows.length?signalsTable(g.rows)+`<div class="m" style="font-size:12px;margin-top:6px">${g.meta.pagination.returned} of ${g.meta.pagination.total} · ${esc(g.meta.note||"")}</div>`:"")}
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
- const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
  if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline()}}
  const st=state.data.status,tg=state.data.tg;
@@ -505,7 +542,7 @@ async function load(){
 
 document.addEventListener("click",async e=>{
  const t=e.target;
- const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();return}
+ const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();return}
  const ch=t.closest("[data-chain]");if(ch){state.chain=ch.dataset.chain;return render()}
  const sub=t.closest("[data-sub]");if(sub){state.sub=sub.dataset.sub;return render()}
  const win=t.closest("[data-win]");if(win){state.window=+win.dataset.win;return load()}
@@ -526,6 +563,8 @@ document.addEventListener("click",async e=>{
  if(t.closest("[data-wback]")){state.w.sel=null;render();return loadWalletList()}
  const ws=t.closest("[data-wsort]");if(ws){state.w.sort=ws.dataset.wsort;return loadWalletList()}
  if(t.closest("[data-moretrades]"))return moreTrades();
+ if(t.closest("[data-btrun]"))return runBacktest();
+ const bd=t.closest("[data-btdays]");if(bd){state.sg.days=+bd.dataset.btdays;state.sg.bt=null;return render(true)}
  const ek=t.closest("[data-eekind]");if(ek){state.ee.kind=ek.dataset.eekind;state.ee.loaded=false;render(true);return loadEarly()}
  const em=t.closest("[data-eemin]");if(em){state.ee.minScore=+em.dataset.eemin;state.ee.loaded=false;render(true);return loadEarly()}
  const sl=t.closest("[data-sel]");if(sl&&state.tab==="inspect"){state.insp.sel=sl.dataset.sel;drawBubbles();$("#bsel").innerHTML=selPanel();$("#bsel").scrollIntoView({block:"nearest"});return}

@@ -88,6 +88,12 @@ class Settings(BaseSettings):
     wallet_registry_profits_hours: float = Field(default=24, ge=1)   # same, for every other known wallet
     early_entry_window_hours: float = Field(default=24, gt=0, le=168)
     early_entry_budget: int = Field(default=3, ge=1, le=20)          # GMGN requests per pass for early entries
+    # Signal intelligence: stored consensus signals and their evaluation.
+    signals_enabled: bool = True
+    signal_min_level: str = Field(default="moderate", pattern="^(weak|moderate|strong|very_strong)$")
+    signal_min_independent: int = Field(default=3, ge=1, le=20)
+    signal_cooldown_hours: float = Field(default=6, ge=0, le=168)
+    signal_eval_budget: int = Field(default=2, ge=1, le=20)          # GMGN candle requests per pass
     # Watchlist signals: a red candle of at least `dump` % followed by a green candle of at
     # least `pump` % (open -> close) on any of the listed timeframes.
     watch_signals_enabled: bool = True

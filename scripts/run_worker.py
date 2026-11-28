@@ -87,6 +87,8 @@ async def run() -> None:
     last_wallets = 0.0
     last_performance = 0.0
     last_clusters = 0.0
+    last_signal_scan = 0.0
+    last_signal_eval = 0.0
     scanner = SignalScanner()
     wallet_sync = WalletSync()
     last_fomo_site = 0.0
@@ -186,6 +188,24 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("wallet intelligence pass failed; skipping this window")
                         last_wallets = time.monotonic()
+                    if settings.signals_enabled and time.monotonic() - last_signal_scan >= 60:
+                        try:
+                            from app.services import signals as _signals
+
+                            found = await _signals.scan(session, settings)
+                            if found["created"]:
+                                LOGGER.info("Consensus signals: %s new of %s candidate tokens", found["created"], found["candidates"])
+                        except Exception:
+                            LOGGER.exception("signal scan failed; skipping this window")
+                        last_signal_scan = time.monotonic()
+                    if settings.signals_enabled and time.monotonic() - last_signal_eval >= 30:
+                        try:
+                            from app.services import signals as _signals
+
+                            await _signals.evaluate_pending(session, gmgn_client, settings, settings.signal_eval_budget)
+                        except Exception:
+                            LOGGER.exception("signal evaluation failed; skipping this window")
+                        last_signal_eval = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_clusters >= 7200:
                         try:
                             from app.services import intelligence as _intel
