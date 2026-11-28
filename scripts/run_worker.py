@@ -29,6 +29,7 @@ from app.services.wallet_intel import WalletSync, compute_performance  # noqa: E
 from app.services.watch_signals import SignalScanner  # noqa: E402
 from app.services.watchlist_service import refresh_watchlist  # noqa: E402
 from app.telegram.bot import TelegramHub  # noqa: E402
+from app.telegram.platform import BotManager  # noqa: E402
 from app.utils.logging import configure_logging  # noqa: E402
 
 LOGGER = logging.getLogger("worker")
@@ -70,6 +71,8 @@ async def run() -> None:
         notifier=hub,
     )
     bot_task = asyncio.create_task(hub.run_polling()) if hub.enabled else None
+    bot_manager = BotManager(settings, SessionLocal)
+    manager_task = asyncio.create_task(bot_manager.run_loop())
     gmgn_client = GmgnClient(
         command=settings.gmgn_cli_command,
         request_timeout_seconds=settings.gmgn_request_timeout_seconds,
@@ -270,6 +273,8 @@ async def run() -> None:
                 await session.commit()
             await asyncio.sleep(min(settings.leaderboard_interval_seconds, 10))
     finally:
+        manager_task.cancel()
+        await asyncio.gather(manager_task, return_exceptions=True)
         if bot_task is not None:
             bot_task.cancel()
             await asyncio.gather(bot_task, return_exceptions=True)

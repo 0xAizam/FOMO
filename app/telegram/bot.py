@@ -132,6 +132,23 @@ class TelegramHub:
         names = {n for n in (normalize_user(username), str(user_id) if user_id else "") if n}
         return bool(names & everyone)
 
+    # ---- hooks (overridden by the multi-bot platform hub) ----
+
+    admin_removal_hint = "⛔ That user is an admin set in .env; edit TELEGRAM_ALLOWED_USERS to remove them."
+
+    def denied_message(self, username: str | None, user_id: int | None) -> str:
+        return "⛔ This bot is private."
+
+    async def authorize(self, message: Any) -> bool:
+        """Extra per-command check after the allow-list (levels). The single-bot hub allows everything."""
+        return True
+
+    def extra_help(self, admin: bool) -> str:
+        return ""
+
+    def extra_routes(self, router: Any, guard: Any, admin_guard: Any) -> None:
+        """Platform hubs register more commands here."""
+
     # ---- sending ----
 
     def _get_bot(self):
@@ -222,8 +239,8 @@ class TelegramHub:
             user = message.from_user.username if message.from_user else None
             uid = message.from_user.id if message.from_user else None
             if self.is_allowed(message.chat.id, user, uid):
-                return True
-            await message.answer("⛔ This bot is private.")
+                return await self.authorize(message)
+            await message.answer(self.denied_message(user, uid))
             return False
 
         @router.message(Command("start"))
@@ -242,7 +259,7 @@ class TelegramHub:
             await self._save_chats()
             greeting = "✅ Registered — new alerts will be pushed here.\n\n" if new else "👋 Welcome back.\n\n"
             admin = self.is_admin(message.chat.id, who.username, who.id)
-            await message.answer(greeting + HELP + (ADMIN_HELP if admin else ""), reply_markup=keyboard)
+            await message.answer(greeting + HELP + (ADMIN_HELP if admin else "") + self.extra_help(admin), reply_markup=keyboard)
 
         async def admin_guard(message: Message) -> bool:
             if not await guard(message):
@@ -277,7 +294,7 @@ class TelegramHub:
                 return
             target = normalize_user(command.args)
             if target in self.allowed_users:
-                await message.answer("⛔ That user is an admin set in .env; edit TELEGRAM_ALLOWED_USERS to remove them.")
+                await message.answer(self.admin_removal_hint)
                 return
             if target not in self.dynamic_users:
                 await message.answer(f"ℹ️ {escape_html(target or '?')} is not in the list. See /users.")
@@ -644,6 +661,7 @@ class TelegramHub:
                 await self._save_chats()
                 await message.answer("🔔 Push alerts on.")
 
+        self.extra_routes(router, guard, admin_guard)
         dispatcher = Dispatcher()
         dispatcher.include_router(router)
         return dispatcher

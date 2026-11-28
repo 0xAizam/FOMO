@@ -237,3 +237,32 @@ def format_inspection(report: dict[str, Any]) -> str:
         lines.append(f"<code>{escape(report['address'])}</code>")
         lines.append(token_links(chain, report["address"]))
     return "\n".join(lines)[:4000]
+
+
+def format_signal_alert(s: dict[str, Any]) -> str:
+    """Telegram text for a stored consensus signal (the /api/v1/signals payload)."""
+    name = escape(str(s.get("token_symbol") or short(s.get("token_address"))))
+    entry = s.get("entry_price")
+    lines = [
+        f"📡 <b>CONSENSUS SIGNAL</b> · {name} <i>{escape(str(s.get('chain')))}</i>",
+        f"{escape(str(s.get('level', '')).replace('_', ' '))} · score <b>{float(s.get('score', 0)):.0f}</b> · "
+        f"{s.get('independent_buyers')} independent smart wallets",
+        f"Reference price: {('$' + format(entry, '.6g')) if entry else 'unknown'}",
+    ]
+    reasons = [str(r) for r in (s.get("reasons") or [])][:3]
+    if reasons:
+        lines.append("<i>" + escape(" · ".join(reasons)) + "</i>")
+    lines.append(token_links(s.get("chain"), s.get("token_address")))
+    lines.append("<i>Not financial advice. Run /check on the contract before acting.</i>")
+    return "\n".join(lines)[:4000]
+
+
+def format_early_entry_alert(e: dict[str, Any]) -> str:
+    name = escape(str(e.get("token_symbol") or short(e.get("token_address"))))
+    delay = e.get("delay_seconds")
+    when = "—" if delay is None else (f"{delay / 60:.0f} min" if delay < 7200 else f"{delay / 3600:.1f} h")
+    return "\n".join([
+        f"🚀 <b>EARLY ENTRY</b> · {name} <i>{escape(str(e.get('chain')))}</i>",
+        f"Wallet <code>{escape(short(e.get('wallet')))}</code> bought {when} after creation · score <b>{float(e.get('score') or 0):.0f}</b>",
+        token_links(e.get("chain"), e.get("token_address")),
+    ])[:4000]

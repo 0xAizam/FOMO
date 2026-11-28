@@ -89,10 +89,20 @@ values are `null`, never invented, and endpoints list their known limitations.
 | `GET /api/v1/signals/accuracy?days=` | hit rates of live signals incl. no-data and worst-case bound |
 | `GET /api/v1/signals/backtest` | no-look-ahead replay of the stored history with baseline and lift |
 
+### Telegram platform (phase 4) - see `docs/telegram_platform.md`
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/v1/bots` | bots (the token is never returned) |
+| `POST /api/v1/bots` | add a bot: JSON body `{name, token, verify}`; verified with Telegram, stored encrypted |
+| `PATCH /api/v1/bots/{id}` / `DELETE` | enable or disable / delete (with users and rules) |
+| `GET/POST /api/v1/bots/{id}/users` | whitelist: `{username, level: viewer, trader or admin, days}` |
+| `PATCH/DELETE /api/v1/bots/{id}/users/{username}` | change level / expiry / mute, revoke |
+| `GET/POST /api/v1/bots/{id}/rules`, `DELETE .../rules/{rule_id}` | alert rules (`consensus_signal`, `early_entry`) |
+
 `chain` is optional for wallets known on exactly one chain; an address known on several returns `422 ambiguous_chain`.
 
-Planned (later phases, same rules):
-`/bots`, `/bots/{id}/users`, `/users`.
+Planned (later phases, same rules): `/users`, `/auth/*`, `/admin/*`.
 
 ## Examples
 

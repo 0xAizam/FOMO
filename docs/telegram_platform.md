@@ -1,0 +1,51 @@
+# Telegram platform (Phase 4): many bots, whitelist with levels and expiry, alert rules
+
+The bot from `.env` (`TELEGRAM_BOT_TOKEN`) keeps working exactly as before. On top of it you can add **more bots**
+(for yourself, a group of friends, customers), each with its own whitelist, levels, expiry and alert rules.
+
+## Adding a bot
+Dashboard -> **🤖 Bots**, or `POST /api/v1/bots` with a JSON body `{"name": "...", "token": "123456:ABC..."}`.
+
+* the token is **only** accepted in the request body (never in a URL), verified with Telegram (`getMe`; `"verify": false` skips this),
+  and stored **encrypted** (Fernet / AES + HMAC) in table `bots`; the list API shows name, @username and state, never the token;
+* the encryption key is `BOT_ENCRYPTION_KEY` or, if unset, a local key file `.runtime/bot_secret.key` created on first use. It is never
+  in the database or the repository (`.runtime/` and `.env` are git-ignored), so a copy of the database alone reveals no token.
+  If the key is lost the stored tokens cannot be read: add the bots again (the bot's `last_error` says so);
+* the same token cannot be added twice, and the main bot's token cannot be re-added;
+* the worker starts polling within about 20 seconds; disabling or deleting a bot stops it.
+
+## Whitelist: levels and expiry
+Only users on a bot's whitelist can use it. **An empty whitelist means nobody**, never "open".
+
+| Level | Can |
+|---|---|
+| `viewer` | read commands (`/hot /smart /wallets /feed /alerts /check /wallet /chart /signals /watchlist /status /rules`) |
+| `trader` | + `/watch /unwatch /track /untrack` and create/delete their own alert rules |
+| `admin` | + `/adduser /removeuser /users /setlevel` for that bot |
+
+An optional expiry (`days`) ends access automatically: an expired user is treated as a stranger and is told their access expired.
+Manage users in the dashboard, with `POST/PATCH/DELETE /api/v1/bots/{id}/users`, or in Telegram as a bot admin:
+`/adduser @name`, `/setlevel @name trader 30`, `/removeuser @name`. A user must open the bot in a **private chat** and send `/start`
+(groups are refused so alerts are never shown to non-members). Removing a user also removes their rules and delivery records.
+
+## Alert rules
+Rule kinds: `consensus_signal` (`min_level`, optional `chains`) and `early_entry` (`min_score`, optional `chains`).
+Create them in the dashboard, with `POST /api/v1/bots/{id}/rules`, or in Telegram: `/addrule signal strong sol`, `/addrule early 70`, `/rules`, `/delrule <id>`.
+
+* a rule only delivers events **created after the rule** (no flood of history);
+* expired, muted and not-yet-registered users are skipped; a rule can target everyone on the bot or one user;
+* an event is recorded as delivered only after Telegram accepted it: failures are retried next pass, successes are never repeated.
+
+## Security notes
+* secrets never appear in API responses, error messages (validation errors do not echo input) or logs; tests assert this;
+* these endpoints use the same access control as the rest of `/api/v1` (loopback-only without `API_AUTH_KEYS`); per-user accounts and
+  roles for the API come with the accounts phase;
+* the bots only read data; none can trade or holds wallet keys.
+
+## Limits
+* One worker process polls all bots (long polling); thousands of bots need a webhook deployment (not included).
+* Legacy broadcast alerts (whale/watchlist) still go only to the main `.env` bot; extra bots receive rule-based alerts.
+* The encryption key protects against database leaks, not against someone who has both the key file and the database.
+
+## Settings
+`BOT_ENCRYPTION_KEY` (optional; see `.env.example`).

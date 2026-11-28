@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     DateTime,
     ForeignKey,
     Index,
@@ -423,6 +424,66 @@ class Signal(Base):
         Index("ix_signals_detected", "detected_at"),
         Index("ix_signals_status", "status"),
     )
+
+
+class Bot(Base):
+    """A Telegram bot added by the operator. The token is stored encrypted, never in clear."""
+
+    __tablename__ = "bots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    token_encrypted: Mapped[str] = mapped_column(Text)
+    token_fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
+    telegram_id: Mapped[int | None] = mapped_column(BigInteger)
+    username: Mapped[str | None] = mapped_column(String(80))
+    enabled: Mapped[bool] = mapped_column(default=True)
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BotUser(Base):
+    """Whitelist entry of one bot: access level and optional expiry."""
+
+    __tablename__ = "bot_users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bot_id: Mapped[int]
+    username: Mapped[str | None] = mapped_column(String(64))
+    telegram_user_id: Mapped[int | None] = mapped_column(BigInteger)
+    chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    level: Mapped[str] = mapped_column(String(10), default="viewer")  # viewer | trader | admin
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    muted: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("bot_id", "username", name="uq_bot_user_name"), Index("ix_bot_users_bot", "bot_id"))
+
+
+class AlertRule(Base):
+    """What a bot (or one of its users) wants to be told about."""
+
+    __tablename__ = "alert_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bot_id: Mapped[int]
+    bot_user_id: Mapped[int | None]  # None = every user of the bot
+    name: Mapped[str] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(String(30))
+    params: Mapped[dict | None] = mapped_column(JSON)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_alert_rules_bot", "bot_id"),)
+
+
+class AlertDelivery(Base):
+    """Which event was already delivered to whom (prevents duplicates)."""
+
+    __tablename__ = "alert_deliveries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rule_id: Mapped[int]
+    bot_user_id: Mapped[int]
+    dedupe_key: Mapped[str] = mapped_column(String(200))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("rule_id", "bot_user_id", "dedupe_key", name="uq_alert_delivery"),)
 
 
 class FeedSnapshot(Base):

@@ -240,6 +240,10 @@ DexScreener boosts ────────────────────�
 `scripts/run_worker.py` collects, scores, stores and alerts (a lock allows only one worker).
 `app/api/main.py` serves the dashboard. `scripts/app.py` starts both and opens the window.
 
+## Telegram platform (phase 4)
+
+Add more bots from the dashboard (tokens stored encrypted, never in the repo), per-bot whitelist with viewer/trader/admin levels and expiry, and alert rules - see `docs/telegram_platform.md`.
+
 ## Signal Intelligence (phase 3)
 
 Stored consensus signals, outcome tracking, live accuracy and a no-look-ahead backtest with baseline and survivorship accounting - see `docs/signals.md`.
@@ -261,7 +265,7 @@ volume**. Early Entry detection judges a wallet's first buy of a young token onl
 
 ## Roadmap
 
-Phases 1a, 1, 2 and 3 are done. Next: multi-user Telegram bots, accounts and an admin panel. Each phase ships with tests and docs; nothing
+Phases 1a, 1, 2, 3 and 4 are done. Next: accounts and an admin panel. Each phase ships with tests and docs; nothing
 healthy is removed.
 
 ## Legacy: FOMO whale tracker (off by default)

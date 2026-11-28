@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     wallet_registry_profits_hours: float = Field(default=24, ge=1)   # same, for every other known wallet
     early_entry_window_hours: float = Field(default=24, gt=0, le=168)
     early_entry_budget: int = Field(default=3, ge=1, le=20)          # GMGN requests per pass for early entries
+    bot_encryption_key: str | None = None  # Fernet key for bot tokens added in the dashboard (else a local key file)
     # Signal intelligence: stored consensus signals and their evaluation.
     signals_enabled: bool = True
     signal_min_level: str = Field(default="moderate", pattern="^(weak|moderate|strong|very_strong)$")

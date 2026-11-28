@@ -80,8 +80,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
-const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},bp:{list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
+const TABS=[["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["bots","🤖 Bots"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
 const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
@@ -520,10 +520,41 @@ function renderSignals(){
   ${bt?`<div class="m" style="font-size:12px;margin:6px 0">${bt.signals_found} signals over ${bt.coverage.tokens_replayed}/${bt.coverage.tokens_in_history} tokens · history ${bt.coverage.history_days} days (asked ${bt.coverage.requested_days}) · ${bt.baseline_points} baseline points</div>${horizonTable(bt.summary.by_horizon,bt.summary.baseline,bt.summary.lift_vs_baseline)}<ul class="m" style="font-size:12px">${bt.method.map(m=>`<li>${esc(m)}</li>`).join("")}${bt.limitations.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>`:`<div class="m" style="font-size:12px">Replays the stored smart-money history without look-ahead and compares signals with a baseline.</div>`}</div>`;
  return head+accHtml+btHtml+(g.rows.length?signalsTable(g.rows)+`<div class="m" style="font-size:12px;margin-top:6px">${g.meta.pagination.returned} of ${g.meta.pagination.total} · ${esc(g.meta.note||"")}</div>`:"")}
 
+
+const post=(body,method)=>({method:method||"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+async function loadBots(){
+ const b=state.bp;b.err="";
+ try{b.list=(await v1("/api/v1/bots")).data;
+  if(b.sel&&!b.list.some(x=>x.id===b.sel))b.sel=null;
+  if(b.sel){b.users=(await v1(`/api/v1/bots/${b.sel}/users`)).data;b.rules=(await v1(`/api/v1/bots/${b.sel}/rules`)).data}}
+ catch(e){b.err=String(e.message||e)}
+ b.loaded=true;if(state.tab==="bots")render(true)}
+async function botAction(fn,okMsg){
+ try{await fn();if(okMsg)toast(okMsg)}catch(e){toast(String(e.message||e))}
+ return loadBots()}
+function renderBots(){
+ const b=state.bp;
+ if(b.err)return`<div class="empty down">${esc(b.err)}</div>`;
+ if(!b.loaded)return`<div class="empty">Loading…</div>`;
+ const form=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Add a Telegram bot</h3>
+  <div class="sub"><input id="bpname" placeholder="Name" style="min-width:160px"><input id="bptoken" type="password" autocomplete="off" placeholder="Bot token from @BotFather" style="min-width:300px"><button class="seg" data-bpadd="1" style="padding:6px 14px;cursor:pointer">Add</button></div>
+  <div class="m" style="font-size:12px">The token is sent only to this local app, verified with Telegram, stored encrypted and never shown again. It never goes to GitHub.</div></div>`;
+ const list=b.list.length?`<div class="wrap"><table><thead><tr><th class="l">Bot</th><th class="l">Username</th><th class="l">State</th><th></th></tr></thead><tbody>${b.list.map(x=>`<tr class="row ${b.sel===x.id?"sel":""}" data-bpsel="${x.id}"><td class="l"><b>${esc(x.name)}</b></td><td class="l">${x.username?"@"+esc(x.username):"—"}</td><td class="l">${x.enabled?'<span class="up">enabled</span>':'<span class="m">disabled</span>'}${x.last_error?` <span class="down" title="${esc(x.last_error)}">⚠</span>`:""}</td><td><button class="seg" data-bptoggle="${x.id}|${x.enabled?0:1}">${x.enabled?"Disable":"Enable"}</button> <button class="seg" data-bpdel="${x.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No extra bots yet. The main bot from .env keeps working as before.</div>`;
+ let detail="";
+ if(b.sel){
+  const users=`<div class="card" style="margin:12px 0"><h3 style="margin:0 0 8px">Whitelist</h3>
+   <div class="sub"><input id="bpuname" placeholder="@username or numeric id"><select id="bpulevel"><option>viewer</option><option>trader</option><option>admin</option></select><input id="bpudays" type="number" min="1" max="3650" placeholder="days (blank = never)" style="width:150px"><button class="seg" data-bpuadd="1" style="padding:6px 14px;cursor:pointer">Allow</button></div>
+   ${b.users.length?`<div class="wrap"><table><thead><tr><th class="l">User</th><th class="l">Level</th><th class="l">Expires</th><th class="l">Registered</th><th></th></tr></thead><tbody>${b.users.map(u=>`<tr><td class="l"><b>${esc(u.username)}</b></td><td class="l">${["viewer","trader","admin"].map(l=>`<button class="seg ${u.level===l?"on":""}" data-bplevel="${esc(u.username)}|${l}">${l}</button>`).join("")}</td><td class="l ${u.expired?"down":"m"}">${u.expires_at?(u.expired?"expired ":"")+new Date(u.expires_at).toISOString().slice(0,10):"never"}</td><td class="l m">${u.registered?"yes":"waiting for /start"}</td><td><button class="seg" data-bpudel="${esc(u.username)}">Remove</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Nobody is allowed yet. An empty whitelist means nobody can use this bot.</div>`}</div>`;
+  const rules=`<div class="card"><h3 style="margin:0 0 8px">Alert rules</h3>
+   <div class="sub"><select id="bprkind"><option value="consensus_signal">Consensus signal</option><option value="early_entry">Early entry</option></select><input id="bprparam" placeholder="min level (strong) or min score (70)" style="min-width:230px"><input id="bprchain" placeholder="chain (optional)" style="width:130px"><button class="seg" data-bpradd="1" style="padding:6px 14px;cursor:pointer">Add rule</button></div>
+   ${b.rules.length?`<div class="wrap"><table><thead><tr><th class="l">#</th><th class="l">Kind</th><th class="l">Parameters</th><th class="l">For</th><th></th></tr></thead><tbody>${b.rules.map(r=>`<tr><td class="l">${r.id}</td><td class="l">${esc(r.kind)}</td><td class="l m">${esc(JSON.stringify(r.params))}</td><td class="l m">${r.bot_user_id==null?"everyone":"one user"}</td><td><button class="seg" data-bprdel="${r.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No rules. A rule only delivers events created after it.</div>`}</div>`;
+  detail=users+rules}
+ return form+list+detail}
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
- const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,bots:renderBots,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
  if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline()}}
  const st=state.data.status,tg=state.data.tg;
@@ -542,7 +573,7 @@ async function load(){
 
 document.addEventListener("click",async e=>{
  const t=e.target;
- const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();return}
+ const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();if(state.tab==="bots")loadBots();return}
  const ch=t.closest("[data-chain]");if(ch){state.chain=ch.dataset.chain;return render()}
  const sub=t.closest("[data-sub]");if(sub){state.sub=sub.dataset.sub;return render()}
  const win=t.closest("[data-win]");if(win){state.window=+win.dataset.win;return load()}
@@ -564,6 +595,15 @@ document.addEventListener("click",async e=>{
  const ws=t.closest("[data-wsort]");if(ws){state.w.sort=ws.dataset.wsort;return loadWalletList()}
  if(t.closest("[data-moretrades]"))return moreTrades();
  if(t.closest("[data-btrun]"))return runBacktest();
+ const bpa=t.closest("[data-bpadd]");if(bpa){const n=$("#bpname").value.trim(),k=$("#bptoken").value.trim();$("#bptoken").value="";return botAction(()=>v1("/api/v1/bots",post({name:n,token:k})),"Bot added: it starts within ~20 seconds")}
+ const bps=t.closest("[data-bpsel]");if(bps&&!t.closest("button")){state.bp.sel=+bps.dataset.bpsel;return loadBots()}
+ const bpt=t.closest("[data-bptoggle]");if(bpt){const[i,on]=bpt.dataset.bptoggle.split("|");return botAction(()=>v1(`/api/v1/bots/${i}`,post({enabled:on==="1"},"PATCH")))}
+ const bpd=t.closest("[data-bpdel]");if(bpd){if(!confirm("Delete this bot with its users and rules?"))return;return botAction(()=>v1(`/api/v1/bots/${bpd.dataset.bpdel}`,{method:"DELETE"}),"Bot deleted")}
+ if(t.closest("[data-bpuadd]")){const d=$("#bpudays").value;return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/users`,post({username:$("#bpuname").value,level:$("#bpulevel").value,days:d?+d:null})),"User allowed: they must open the bot and send /start")}
+ const bpl=t.closest("[data-bplevel]");if(bpl){const[u,l]=bpl.dataset.bplevel.split("|");return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/users/${encodeURIComponent(u)}`,post({level:l},"PATCH")))}
+ const bpu=t.closest("[data-bpudel]");if(bpu)return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/users/${encodeURIComponent(bpu.dataset.bpudel)}`,{method:"DELETE"}),"Access revoked");
+ if(t.closest("[data-bpradd]")){const kind=$("#bprkind").value,raw=$("#bprparam").value.trim(),ch=$("#bprchain").value.trim().toLowerCase();const params={};if(raw)params[kind==="early_entry"?"min_score":"min_level"]=kind==="early_entry"?+raw:raw;if(ch)params.chains=[ch];return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/rules`,post({name:kind,kind,params})),"Rule created")}
+ const bpr=t.closest("[data-bprdel]");if(bpr)return botAction(()=>v1(`/api/v1/bots/${state.bp.sel}/rules/${bpr.dataset.bprdel}`,{method:"DELETE"}),"Rule deleted");
  const bd=t.closest("[data-btdays]");if(bd){state.sg.days=+bd.dataset.btdays;state.sg.bt=null;return render(true)}
  const ek=t.closest("[data-eekind]");if(ek){state.ee.kind=ek.dataset.eekind;state.ee.loaded=false;render(true);return loadEarly()}
  const em=t.closest("[data-eemin]");if(em){state.ee.minScore=+em.dataset.eemin;state.ee.loaded=false;render(true);return loadEarly()}
