@@ -369,6 +369,29 @@ class WalletPerformance(Base):
     )
 
 
+class WalletCluster(Base):
+    """A group of wallets that probably act together (evidence stored; rebuilt periodically)."""
+
+    __tablename__ = "wallet_clusters"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    key: Mapped[str] = mapped_column(String(24))
+    size: Mapped[int]
+    confidence: Mapped[str] = mapped_column(String(10))  # high | medium | low
+    evidence: Mapped[list | None] = mapped_column(JSON)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("chain", "key", name="uq_wallet_cluster_key"), Index("ix_wc_chain", "chain"))
+
+
+class WalletClusterMember(Base):
+    __tablename__ = "wallet_cluster_members"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cluster_id: Mapped[int]
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    __table_args__ = (UniqueConstraint("chain", "wallet", name="uq_wallet_cluster_member"), Index("ix_wcm_cluster", "cluster_id"))
+
+
 class FeedSnapshot(Base):
     """Latest computed feed (e.g. hot tokens) shared between worker and API."""
 

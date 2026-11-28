@@ -64,15 +64,26 @@ values are `null`, never invented, and endpoints list their known limitations.
 | `DELETE /api/v1/wallets/tracked/{chain}/{address}` | stop tracking (history is kept) |
 | `GET /api/v1/wallets/{address}` | profile: provider snapshots, computed windows (24h/7d/30d/90d/all), unrealized, positions, early-entry summary, limitations |
 | `GET /api/v1/wallets/{address}/performance?window=` | one window's metrics + `reliability`/`warnings`; `window=all` adds the PnL curve, per-token table and open positions |
-| `GET /api/v1/wallets/{address}/history?kind=provider\|computed&period=` | stored snapshots over time |
+| `GET /api/v1/wallets/{address}/history?kind=provider|computed&period=` | stored snapshots over time |
 | `GET /api/v1/wallets/{address}/trades` | stored trades (`token`, `side`, `since`, `until`) |
 | `GET /api/v1/wallets/{address}/early-entries` | the wallet's entries/exits and Early Entry Score |
-| `GET /api/v1/early-entries` | all early entries (`kind=entry\|exit`, `chain`, `wallet`, `token`, `status`, `min_score`) |
+| `GET /api/v1/early-entries` | all early entries (`kind=entry|exit`, `chain`, `wallet`, `token`, `status`, `min_score`) |
 | `GET /api/v1/tokens/{address}/smart-money-timeline?window=` | buyers/sellers/flows/new entrants/exits per time bucket |
+
+### Intelligence Engine (phase 2) - see `docs/intelligence_engine.md`
+
+| Method & path | Purpose |
+|---|---|
+| `GET /api/v1/tokens/{address}/consensus?window=` | independent, credibility-weighted smart-money consensus with score, reasons, caveats |
+| `GET /api/v1/tokens/{address}/lifecycle?live=` | lifecycle stage + evidence + missing inputs |
+| `GET /api/v1/tokens/{address}/risk-engine` | four-group risk assessment (live GMGN + stored smart-money data) |
+| `GET /api/v1/clusters` | wallet clusters (`chain`, `confidence`, `min_size`) with evidence |
+| `GET /api/v1/wallets/{address}/cluster` | the cluster a wallet belongs to |
+| `POST /api/v1/clusters/refresh` | rebuild clusters now |
 
 `chain` is optional for wallets known on exactly one chain; an address known on several returns `422 ambiguous_chain`.
 
-Planned (later phases, same rules): `/tokens/{address}/lifecycle|consensus`, `/clusters`, `/signals`, `/signals/backtest`,
+Planned (later phases, same rules): `/signals`, `/signals/backtest`,
 `/bots`, `/bots/{id}/users`, `/users`.
 
 ## Examples

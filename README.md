@@ -240,6 +240,10 @@ DexScreener boosts ────────────────────�
 `scripts/run_worker.py` collects, scores, stores and alerts (a lock allows only one worker).
 `app/api/main.py` serves the dashboard. `scripts/app.py` starts both and opens the window.
 
+## Intelligence Engine (phase 2)
+
+Consensus, wallet clusters, token lifecycle and a four-group risk engine - see `docs/intelligence_engine.md`.
+
 ## Wallet Intelligence (phase 1)
 
 A **👛 Wallets** tab, an **⏱ Early Entries** tab, a smart-money timeline in the Inspector and `/wallet <address> [chain]`,
@@ -253,7 +257,7 @@ volume**. Early Entry detection judges a wallet's first buy of a young token onl
 
 ## Roadmap
 
-Phase 1a and Phase 1 (wallet intelligence) are done. Next: consensus / wallet clusters / lifecycle / extended risk, signal
+Phases 1a, 1 and 2 are done. Next: signal
 backtesting, multi-user Telegram bots, accounts and an admin panel. Each phase ships with tests and docs; nothing
 healthy is removed.
 

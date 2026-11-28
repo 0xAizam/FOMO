@@ -1,0 +1,137 @@
+"""Intelligence Engine endpoints (/api/v1): consensus, lifecycle, risk engine, wallet clusters."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.v1.common import Access, ApiError, Page, ok, paged, pagination
+from app.config.settings import get_settings
+from app.database.models import WalletCluster, WalletClusterMember
+from app.database.session import get_session
+from app.services import intelligence as intel
+from app.services import wallet_intel as wi
+
+router = APIRouter(prefix="/api/v1", dependencies=[Access], tags=["intelligence"])
+
+CHAIN_PATTERN = "^(sol|bsc|base|eth|robinhood|elysium|arc|stable)$"
+WINDOW_HOURS = {"1h": 1, "6h": 6, "24h": 24, "7d": 168}
+
+
+@router.get("/tokens/{address}/consensus", summary="Smart-money consensus: independent, credibility-weighted votes")
+async def token_consensus(
+    address: str, window: str = Query("24h", pattern="^(1h|6h|24h|7d)$"),
+    chain: str | None = Query(None, pattern=CHAIN_PATTERN), session: AsyncSession = Depends(get_session),
+):
+    try:
+        data = await intel.token_consensus(session, chain, address, WINDOW_HOURS[window])
+    except ValueError as exc:
+        raise ApiError(422, "ambiguous_chain", str(exc)) from exc
+    if data["consensus"] is None:
+        raise ApiError(404, "not_found", "No smart-money trades are stored for this token.")
+    return ok(wi._json_safe(data), source="stored smart-money trades, wallet track records and clusters",
+              note="Wallets in one cluster count as one vote; wallets without a track record weigh a neutral 1.0.")
+
+
+@router.get("/tokens/{address}/lifecycle", summary="Lifecycle stage of one token")
+async def token_lifecycle(
+    address: str, chain: str | None = Query(None, pattern=CHAIN_PATTERN),
+    live: bool = Query(False, description="also read liquidity / volume / price from GMGN (costs provider requests)"),
+    session: AsyncSession = Depends(get_session),
+):
+    report = None
+    if live:
+        report = await _inspect(address, chain)
+        chain = report["chain"]
+    try:
+        data = await intel.token_lifecycle(session, chain, address, live=report)
+    except ValueError as exc:
+        raise ApiError(422, "ambiguous_chain", str(exc)) from exc
+    if data["chain"] is None and not live:
+        raise ApiError(404, "not_found", "No stored data for this token. Try live=true.")
+    return ok(wi._json_safe(data), source="stored smart-money trades" + (" + live GMGN token info" if live else ""))
+
+
+async def _inspect(address: str, chain: str | None):
+    from app.providers.gmgn import GmgnClient, GmgnProviderError
+    from app.services.inspector import inspect_token
+
+    settings = get_settings()
+    if not settings.gmgn_enabled:
+        raise ApiError(503, "provider_unavailable", "GMGN is disabled (GMGN_ENABLED=false); no live data source.")
+    client = GmgnClient(command=settings.gmgn_cli_command, request_timeout_seconds=settings.gmgn_request_timeout_seconds,
+                        auto_install=False)
+    try:
+        return await inspect_token(client, settings, address, None if not chain or chain == "auto" else chain)
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+    except GmgnProviderError as exc:
+        text = str(exc)
+        status, code = (429, "rate_limited") if "rate limit" in text.lower() else (404, "not_found")
+        raise ApiError(status, code, f"Could not read that token: {text}") from exc
+    finally:
+        await client.aclose()
+
+
+@router.get("/tokens/{address}/risk-engine", summary="Four-group risk assessment (contract, liquidity, holders, smart money)")
+async def token_risk_engine(
+    address: str, chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    session: AsyncSession = Depends(get_session),
+):
+    report = await _inspect(address, chain)
+    data = await intel.token_risk_engine(session, report)
+    data["limitations"] = [
+        "A low result means no red flag was found, never that the token is safe.",
+        "A group without data is reported as unknown and is never counted as safe.",
+        "Holder analysis covers the top 100 holders only (GMGN limit).",
+    ]
+    return ok(wi._json_safe(data), source="gmgn + stored smart-money data")
+
+
+# ------------------------------------------------------------------ clusters
+
+@router.get("/clusters", summary="Wallet clusters (wallets that probably act together)")
+async def list_clusters(
+    chain: str | None = Query(None, pattern=CHAIN_PATTERN),
+    confidence: str | None = Query(None, pattern="^(high|medium|low)$"),
+    min_size: int = Query(2, ge=2, le=500),
+    page: Page = Depends(pagination), session: AsyncSession = Depends(get_session),
+):
+    query = select(WalletCluster).where(WalletCluster.size >= min_size)
+    if chain:
+        query = query.where(WalletCluster.chain == chain)
+    if confidence:
+        query = query.where(WalletCluster.confidence == confidence)
+    total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = (await session.scalars(query.order_by(WalletCluster.size.desc(), WalletCluster.key).offset(page.offset).limit(page.limit))).all()
+    items = []
+    for row in rows:
+        members = (await session.scalars(select(WalletClusterMember.wallet).where(WalletClusterMember.cluster_id == row.id))).all()
+        items.append(wi._json_safe(intel.cluster_dict(row, list(members))))
+    return paged(items, page, total=total, source="stored wallets, smart-money trades and activity",
+                 note="Clusters are evidence-based hints (shared funder, direct transfers, repeated co-buying), not proof of ownership.")
+
+
+@router.get("/wallets/{address}/cluster", summary="The cluster a wallet belongs to, if any")
+async def wallet_cluster(
+    address: str, chain: str | None = Query(None, pattern=CHAIN_PATTERN), session: AsyncSession = Depends(get_session),
+):
+    try:
+        chain = await wi.resolve_wallet_chain(session, address, chain)
+    except wi.AmbiguousWallet as exc:
+        raise ApiError(422, "ambiguous_chain", str(exc)) from exc
+    except LookupError as exc:
+        raise ApiError(404, "not_found", str(exc)) from exc
+    member = await session.scalar(select(WalletClusterMember).where(
+        WalletClusterMember.chain == chain, WalletClusterMember.wallet == address))
+    if member is None:
+        return ok({"chain": chain, "wallet": address, "cluster": None})
+    row = await session.get(WalletCluster, member.cluster_id)
+    members = (await session.scalars(select(WalletClusterMember.wallet).where(WalletClusterMember.cluster_id == row.id))).all()
+    return ok(wi._json_safe({"chain": chain, "wallet": address, "cluster": intel.cluster_dict(row, list(members))}))
+
+
+@router.post("/clusters/refresh", summary="Rebuild the clusters now (the worker also does this periodically)")
+async def refresh_clusters(session: AsyncSession = Depends(get_session)):
+    return ok(await intel.refresh_clusters(session))

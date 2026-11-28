@@ -86,6 +86,7 @@ async def run() -> None:
     last_signals = 0.0
     last_wallets = 0.0
     last_performance = 0.0
+    last_clusters = 0.0
     scanner = SignalScanner()
     wallet_sync = WalletSync()
     last_fomo_site = 0.0
@@ -185,6 +186,15 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("wallet intelligence pass failed; skipping this window")
                         last_wallets = time.monotonic()
+                    if settings.wallet_intel_enabled and time.monotonic() - last_clusters >= 7200:
+                        try:
+                            from app.services import intelligence as _intel
+
+                            cres = await _intel.refresh_clusters(session)
+                            LOGGER.info("Wallet clusters: %s clusters, %s wallets", cres["clusters"], cres["wallets_in_clusters"])
+                        except Exception:
+                            LOGGER.exception("cluster refresh failed; skipping this window")
+                        last_clusters = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_performance >= 1800:
                         try:
                             from sqlalchemy import select as _select
