@@ -271,6 +271,16 @@ def build_wallet_stats(chain: str, wallet: str, payload: Any, period: str | None
     )
 
 
+def _check_args(args: tuple[str, ...]) -> None:
+    """No user-supplied value may turn into a CLI option: a value that follows an option must not itself look
+    like one (e.g. an "address" of ``--help`` or ``-x``). Negative numbers are fine."""
+    for previous, value in zip(args, args[1:], strict=False):
+        if previous.startswith("--") and value.startswith("-") and not re.fullmatch(r"-\d+(\.\d+)?", value):
+            raise GmgnProviderError("Invalid argument for the data provider.")
+        if "\x00" in value or "\n" in value:
+            raise GmgnProviderError("Invalid argument for the data provider.")
+
+
 class GmgnClient:
     """Invoke read-only gmgn-cli commands and return parsed JSON."""
 
@@ -343,6 +353,7 @@ class GmgnClient:
 
     async def raw(self, *args: str) -> Any:
         """Run one read-only CLI command with `--raw` and return parsed JSON."""
+        _check_args(args)
         await self._ensure_installed()
         await self._respect_rate_limit()
         self.invocation_count += 1

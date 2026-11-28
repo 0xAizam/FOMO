@@ -493,7 +493,7 @@ class TelegramHub:
 
         async def wallet_target(command: CommandObject | None) -> tuple[str, str | None] | None:
             parts = ((command.args if command else "") or "").split()
-            if not parts or len(parts[0]) < 20:
+            if not parts or not re.fullmatch(r"[A-Za-z0-9]{20,100}", parts[0]):
                 return None
             chain = parts[1].lower() if len(parts) > 1 else None
             return parts[0], chain if chain in CHAINS else None

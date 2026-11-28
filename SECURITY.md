@@ -12,6 +12,8 @@ recommended before every push) fails if one slips in.
 | Secret | Where it lives | If it leaks |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | your `.env` | in Telegram, open @BotFather and send `/revoke`, then put the new token in `.env` |
+| `BOT_ENCRYPTION_KEY` / `.runtime/bot_secret.key` | your `.env` or the git-ignored `.runtime/` folder | the stored bot tokens become readable to whoever has the key AND the database: generate a new key, then remove and re-add the bots (and revoke their tokens at BotFather if the database also leaked) |
+| account passwords / API keys | only hashes are stored | reset the password (`python scripts/manage.py reset-password NAME`) or revoke the key in the dashboard; sessions end automatically |
 | `GMGN_API_KEY` | your `.env` (or `~/.config/gmgn/.env`) | regenerate it at https://gmgn.ai/ai |
 | `ETHERSCAN_API_KEY`, `SOLSCAN_API_KEY`, `COINGECKO_API_KEY`, `CRYPTOAPIS_API_KEY` | your `.env` | regenerate on the provider's dashboard |
 | `FOMO_SITE_GOOGLE_PASSWORD` (legacy feature, off by default) | your `.env` | change your Google password; prefer leaving this feature off |
@@ -41,3 +43,5 @@ Also make sure `git status` does not show `.env`, `*.db`, `logs/` or `profile_fi
 
 Open a private security advisory on GitHub (Security → Advisories → Report a vulnerability)
 instead of a public issue.
+
+See also [`docs/security.md`](docs/security.md) for the full review, the tests that enforce it and the open items.

@@ -97,6 +97,8 @@ function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");se
 function copy(t){navigator.clipboard.writeText(t).then(()=>toast("Copied "+short(t)))}
 const heatCls=h=>h>=75?"h3":h>=55?"h2":h>=35?"h1":"h0";
 
+const _nativeFetch=window.fetch.bind(window);
+window.fetch=(u,o)=>{const t=sessionStorage.getItem("fomo_token");if(t&&typeof u==="string"&&u.startsWith("/")){o={...(o||{}),headers:{Authorization:"Bearer "+t,...((o&&o.headers)||{})}}}return _nativeFetch(u,o)};
 async function get(p){const r=await fetch(p);if(!r.ok)throw new Error(p+" "+r.status);return r.json()}
 function filt(rows,f={}){
  const q=state.q.toLowerCase();

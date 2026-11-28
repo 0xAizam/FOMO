@@ -121,7 +121,7 @@ async def list_wallets(
 
 @router.post("/wallets/tracked", status_code=201, summary="Track a wallet (synced in depth by the worker)")
 async def track_wallet(
-    address: str = Query(..., min_length=20, max_length=80),
+    address: str = Query(..., min_length=20, max_length=100, pattern="^[A-Za-z0-9]+$"),
     chain: str = Query(..., pattern=CHAIN_PATTERN),
     session: AsyncSession = Depends(get_session),
 ):

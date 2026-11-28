@@ -173,8 +173,8 @@ def _is_local(request: Request) -> bool:
     return host in LOOPBACK
 
 
-async def require_access(request: Request, session: AsyncSession = Depends(get_session)) -> Principal:
-    """Owner API key, an account token, or - with no keys configured - a local request."""
+async def authenticate(request: Request, session: AsyncSession) -> Principal:
+    """Owner API key, an account token, or - with no keys configured - a local request. Raises ApiError."""
     token = _bearer(request)
     keys = _configured_keys()
     if token and any(_matches(token, key) for key in keys):
@@ -192,6 +192,10 @@ async def require_access(request: Request, session: AsyncSession = Depends(get_s
     if not _is_local(request):
         raise ApiError(403, "api_key_required", "Log in, or set API_AUTH_KEYS to allow requests from other machines.")
     return Principal(via="loopback")
+
+
+async def require_access(request: Request, session: AsyncSession = Depends(get_session)) -> Principal:
+    return await authenticate(request, session)
 
 
 def require_staff(principal: Principal = Depends(require_access)) -> Principal:

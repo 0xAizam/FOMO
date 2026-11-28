@@ -56,3 +56,21 @@ jobs:
           pip install -e ".[dev]"
       - name: PostgreSQL integration tests
         run: pytest tests/integration -q
+
+  audit:
+    # Reports known vulnerabilities in the dependencies. It does not block merges (advisories appear independently of
+    # our code); read the output and update the dependencies it names.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip install -e ".[dev]"
+      - name: Dependency audit
+        run: pip-audit --progress-spinner off --skip-editable

@@ -269,8 +269,23 @@ volume**. Early Entry detection judges a wallet's first buy of a young token onl
 
 ## Roadmap
 
-Phases 1a, 1, 2, 3, 4 and 5 are done. Next: final hardening, review and documentation (phase 6). Each phase ships with tests and docs; nothing
-healthy is removed.
+All planned phases (1a, 1-6) are done. Ideas for later: webhook deployment for very many bots, request rate limiting in the app,
+per-account wallet/watchlist ownership (today only bots are tenant-owned), dependency upgrades per `docs/security.md`.
+Each phase shipped with tests and docs; nothing healthy was removed.
+
+### Documentation map
+
+| Topic | File |
+|---|---|
+| REST API | [`docs/api.md`](docs/api.md) |
+| Database and migrations | [`docs/database.md`](docs/database.md) |
+| Data providers and their limits | [`docs/providers.md`](docs/providers.md) |
+| Wallet intelligence | [`docs/wallet_intelligence.md`](docs/wallet_intelligence.md) |
+| Consensus, clusters, lifecycle, risk engine | [`docs/intelligence_engine.md`](docs/intelligence_engine.md) |
+| Signals and backtesting | [`docs/signals.md`](docs/signals.md) |
+| Telegram platform | [`docs/telegram_platform.md`](docs/telegram_platform.md) |
+| Accounts, deployment, PostgreSQL | [`docs/deployment.md`](docs/deployment.md) |
+| Security review | [`docs/security.md`](docs/security.md) |
 
 ## Legacy: FOMO whale tracker (off by default)
 
@@ -283,8 +298,11 @@ They are not needed for token discovery.
 
 * No secrets in the repo or its history; `.env` is git-ignored; `.env.example` has every value empty.
 * `python scripts/check_secrets.py` blocks accidental commits of tokens/keys (also runs in CI).
-* The API listens on `127.0.0.1` and has no login — never expose it publicly.
-* The bot answers only allow-listed users.
+* The API listens on `127.0.0.1`. Every `/api/v1` and legacy route needs a local request, an owner key or an account login; requests that
+  came through a reverse proxy always need a login. Exposing it: follow [`docs/deployment.md`](docs/deployment.md) (HTTPS in front).
+* Bot tokens added in the dashboard are stored encrypted; secrets are masked in logs.
+* The bot answers only allow-listed users (levels and expiry per bot).
+* Full review, tests and open items: [`docs/security.md`](docs/security.md).
 
 Details and what to do if a token leaks: [`SECURITY.md`](SECURITY.md).
 
@@ -437,7 +455,8 @@ alert می‌گیرند و نمی‌توانند کاربر اضافه یا حذ
 
 * هیچ راز و کلیدی در مخزن یا تاریخچهٔ git نیست؛ `.env` در `.gitignore` است.
 * دستور `python scripts/check_secrets.py` قبل از push جلوی ثبت تصادفی توکن‌ها را می‌گیرد (در CI هم اجرا می‌شود).
-* API فقط روی `127.0.0.1` گوش می‌دهد و ورود (login) ندارد؛ هرگز آن را به اینترنت باز نکنید.
+* API فقط روی `127.0.0.1` گوش می‌دهد. هر درخواست از بیرون (یا از پشت reverse proxy) به ورود (login) یا کلید نیاز دارد؛ برای باز کردن آن به اینترنت حتماً [`docs/deployment.md`](docs/deployment.md) را بخوانید (HTTPS لازم است).
+* توکن رباتهایی که از داشبورد اضافه می‌کنید رمزنگاری‌شده ذخیره می‌شود و در لاگ‌ها پنهان است. بررسی کامل امنیت: [`docs/security.md`](docs/security.md)
 * اگر توکن ربات لو رفت: در BotFather دستور `/revoke` را بزنید و توکن جدید را در `.env` بگذارید.
 
 جزئیات بیشتر: [`SECURITY.md`](SECURITY.md)

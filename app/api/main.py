@@ -39,12 +39,44 @@ async def lifespan(_: FastAPI):
     settings = get_settings()
     create_provider(settings)
     await ensure_schema()  # Alembic migrations, never create_all
+    from app.utils.logging import install_redaction
+
+    install_redaction()
     yield
     await engine.dispose()
 
 
 app = FastAPI(title="Token Radar / FOMO Smart Money Intelligence", version="0.3.0", lifespan=lifespan)
 install_error_handlers(app)
+
+# The dashboard shell and the API docs carry no data; every other un-versioned route needs the same access as /api/v1.
+OPEN_PATHS = {"/", "/ui", "/health", "/docs", "/redoc", "/openapi.json"}
+
+
+@app.middleware("http")
+async def legacy_access_guard(request, call_next):
+    """Un-versioned routes (/watchlist, /gmgn/*, /dashboard, ...) were open to anyone who could reach the port. They now
+    follow the /api/v1 rules: local requests, an owner key or a login token; changing data needs an administrator."""
+    path = request.url.path
+    if path.startswith("/api/v1") or path in OPEN_PATHS:
+        return await call_next(request)
+    from fastapi.responses import JSONResponse
+
+    from app.api.v1.common import ApiError, authenticate
+
+    provider = app.dependency_overrides.get(get_session, get_session)
+    generator = provider()
+    session = await generator.__anext__()
+    try:
+        principal = await authenticate(request, session)
+    except ApiError as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": str(exc.detail)})
+    finally:
+        await generator.aclose()
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not principal.is_staff:
+        return JSONResponse(status_code=403, content={"detail": "This needs an administrator."})
+    return await call_next(request)
+
 app.include_router(v1_router)  # /api/v1 (envelope, pagination, auth); older routes below are unchanged
 
 
