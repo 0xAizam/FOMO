@@ -16,10 +16,10 @@ from app.database.models import (
     TokenLifecycleEvent,
     WatchlistItem,
 )
+from app.services import data_quality, smart_timeline
 from app.services import early_entries as ee
 from app.services import intelligence as intel
 from app.services import signals as signal_service
-from app.services import smart_timeline
 from app.services.safety import cache_key
 from app.services.smart_money import SECURITY_KEY, load_snapshot
 
@@ -102,6 +102,12 @@ async def token_profile(session: AsyncSession, chain: str | None, address: str, 
                                "info": _info(report) if report else None, "missing": []}
     if not report:
         profile["missing"] += ["info", "security checks", "holders", "risk engine (need live=true: GMGN requests)"]
+    quality: dict[str, Any] = {}
+    if report:
+        info_values = {k: report.get(k) for k in ("price_usd", "market_cap_usd", "fdv_usd", "liquidity_usd", "volume_24h_usd", "holder_count", "created_at")}
+        info_values["security"] = report.get("security") or None
+        info_values["holders_list"] = report.get("holders")
+        quality["info"] = data_quality.describe("gmgn token info / security / holders", now, info_values, live=True, now=now)
     if report:
         engine = await intel.token_risk_engine(session, report, now)
         profile["risk"] = {k: engine[k] for k in ("overall", "level", "label", "coverage", "groups", "notes", "checks", "check_summary")}
@@ -119,6 +125,10 @@ async def token_profile(session: AsyncSession, chain: str | None, address: str, 
         profile["smart_money"] = None
         profile["missing"].append("smart-money activity (no stored trades for this token)")
     lifecycle = await intel.token_lifecycle(session, chain, address, live=report, now=now)
+    if trades:
+        quality["smart_money"] = data_quality.describe("stored smart-money trades", max(t["traded_at"] for t in trades),
+                                                       {"trades": len(trades) or None}, live=False, now=now)
+    profile["data_quality"] = quality
     profile["lifecycle"] = {**lifecycle, "history": (await lifecycle_history(session, chain, address, 50))}
     sigs = (await session.scalars(select(Signal).where(Signal.chain == chain, func.lower(Signal.token_address) == address.lower())
                                   .order_by(Signal.detected_at.desc()).limit(20))).all() if chain else []

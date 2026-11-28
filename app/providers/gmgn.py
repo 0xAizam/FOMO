@@ -25,6 +25,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services import provider_health  # noqa: E402
+
 LOGGER = logging.getLogger(__name__)
 
 GMGN_PLATFORM = "gmgn"
@@ -352,8 +354,19 @@ class GmgnClient:
             )
 
     async def raw(self, *args: str) -> Any:
-        """Run one read-only CLI command with `--raw` and return parsed JSON."""
+        """Run one read-only CLI command with `--raw` and return parsed JSON; every call is recorded in the provider health."""
         _check_args(args)
+        started = time.monotonic()
+        try:
+            result = await self._raw_impl(*args)
+        except GmgnProviderError as exc:
+            provider_health.record("gmgn", False, (time.monotonic() - started) * 1000, "RateLimit" if "rate limit" in str(exc).lower()
+                                   else "ProviderError", rate_limited="rate limit" in str(exc).lower())
+            raise
+        provider_health.record("gmgn", True, (time.monotonic() - started) * 1000)
+        return result
+
+    async def _raw_impl(self, *args: str) -> Any:
         await self._ensure_installed()
         await self._respect_rate_limit()
         self.invocation_count += 1

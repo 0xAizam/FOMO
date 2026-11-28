@@ -26,8 +26,8 @@ from app.config.settings import get_settings
 from app.database.migrate import schema_status
 from app.database.models import Alert
 from app.database.session import get_session
+from app.services import provider_health, watchlist_service
 from app.services import smart_money as sm
-from app.services import watchlist_service
 
 router = APIRouter(prefix="/api/v1", dependencies=[Access], tags=["v1"])
 
@@ -67,9 +67,16 @@ async def health(session: AsyncSession = Depends(get_session)):
     return ok({
         "status": "ok" if schema.get("up_to_date") else "degraded",
         "schema": schema, "chains": settings.chain_list, "providers": providers, "data_freshness": freshness,
+        "provider_health": await provider_health.combined(session),
         "history": {"smart_money_retention": "forever" if settings.smart_money_retention_hours == 0
                     else f"{settings.smart_money_retention_hours}h"},
     })
+
+
+@router.get("/providers/health", summary="Health of every data provider (success rate, latency, failures, failovers)")
+async def providers_health(session: AsyncSession = Depends(get_session)):
+    items = await provider_health.combined(session)
+    return ok(items, note="Counters cover the time since each process started. 'idle' means no recent requests; error TYPES only, never URLs.")
 
 
 def _gmgn_configured() -> bool:

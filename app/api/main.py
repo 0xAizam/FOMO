@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -42,8 +43,30 @@ async def lifespan(_: FastAPI):
     from app.utils.logging import install_redaction
 
     install_redaction()
-    yield
-    await engine.dispose()
+    from app.services import provider_health
+
+    provider_health.ROLE["name"] = "api"
+    publisher = asyncio.create_task(_publish_health())
+    try:
+        yield
+    finally:
+        publisher.cancel()
+        await asyncio.gather(publisher, return_exceptions=True)
+        await engine.dispose()
+
+
+async def _publish_health() -> None:
+    """Share this process's provider counters with the worker's view every 15 seconds."""
+    from app.database.session import SessionLocal
+    from app.services import provider_health
+
+    while True:
+        await asyncio.sleep(15)
+        try:
+            async with SessionLocal() as session:
+                await provider_health.publish(session)
+        except Exception:
+            logging.getLogger(__name__).debug("provider health publish failed", exc_info=True)
 
 
 app = FastAPI(title="Token Radar / FOMO Smart Money Intelligence", version="0.3.0", lifespan=lifespan)

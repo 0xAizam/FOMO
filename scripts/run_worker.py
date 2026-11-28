@@ -92,6 +92,10 @@ async def run() -> None:
     last_clusters = 0.0
     last_signal_scan = 0.0
     last_lifecycle = 0.0
+    last_health = 0.0
+    from app.services import provider_health as _provider_health
+
+    _provider_health.ROLE["name"] = "worker"
     last_signal_eval = 0.0
     scanner = SignalScanner()
     wallet_sync = WalletSync()
@@ -192,6 +196,12 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("wallet intelligence pass failed; skipping this window")
                         last_wallets = time.monotonic()
+                    if time.monotonic() - last_health >= 15:
+                        try:
+                            await _provider_health.publish(session)
+                        except Exception:
+                            LOGGER.debug("provider health publish failed", exc_info=True)
+                        last_health = time.monotonic()
                     if time.monotonic() - last_lifecycle >= 600:
                         try:
                             from app.services import token_intel as _token_intel

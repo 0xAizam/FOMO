@@ -11,9 +11,13 @@ list and never raises, so the GMGN pipeline keeps working on its own.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 import httpx
+
+from app.services import provider_health
+from app.utils.retry import Retryable, retry_async
 
 LOGGER = logging.getLogger(__name__)
 
@@ -27,6 +31,11 @@ DEXSCREENER_CHAINS = {
     "robinhood": "robinhood", "elysium": "elysium", "arc": "arc",
 }
 DEXSCREENER_REVERSE = {value: key for key, value in DEXSCREENER_CHAINS.items()}
+GECKO_REVERSE = {value: key for key, value in GECKO_NETWORKS.items()}
+
+
+class ProviderError(Exception):
+    """A public feed could not answer (after retries). Only the reason TYPE is kept, never a URL."""
 
 
 def _num(value: Any) -> float | None:
@@ -103,18 +112,65 @@ class PublicMarkets:
         if self._owns_client:
             await self._client.aclose()
 
+    retry_attempts = 3
+    retry_base_seconds = 0.5
+
+    @staticmethod
+    def _provider_of(url: str) -> str:
+        return "geckoterminal" if "geckoterminal" in url else "dexscreener" if "dexscreener" in url else "public_feed"
+
+    async def _request(self, url: str, **params: Any) -> Any:
+        """GET with exponential backoff on transport errors, 429 and 5xx (honouring Retry-After); records provider health.
+        Raises ProviderError when it still fails."""
+        provider = self._provider_of(url)
+
+        async def once() -> Any:
+            started = time.monotonic()
+            try:
+                response = await self._client.get(url, params=params or None)
+            except httpx.TransportError as exc:
+                provider_health.record(provider, False, (time.monotonic() - started) * 1000, type(exc).__name__)
+                raise Retryable(type(exc).__name__) from exc
+            ms = (time.monotonic() - started) * 1000
+            code = response.status_code
+            if code == 429 or code >= 500:
+                try:
+                    wait = float(response.headers.get("retry-after", ""))
+                except ValueError:
+                    wait = None
+                provider_health.record(provider, False, ms, f"HTTP{code}", rate_limited=code == 429)
+                raise Retryable(f"HTTP {code}", retry_after=wait)
+            if code >= 400:
+                provider_health.record(provider, False, ms, f"HTTP{code}")
+                raise ProviderError(f"HTTP {code}")
+            try:
+                data = response.json()
+            except ValueError as exc:
+                provider_health.record(provider, False, ms, "InvalidJSON")
+                raise ProviderError("invalid JSON") from exc
+            provider_health.record(provider, True, ms)
+            return data
+
+        try:
+            return await retry_async(once, attempts=self.retry_attempts, base=self.retry_base_seconds)
+        except Retryable as exc:
+            raise ProviderError(str(exc)) from exc
+
     async def _get(self, url: str, **params: Any) -> Any:
         try:
-            response = await self._client.get(url, params=params or None)
-            response.raise_for_status()
-            return response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            LOGGER.warning("public feed %s failed: %s", url, type(exc).__name__)
+            return await self._request(url, **params)
+        except ProviderError as exc:
+            LOGGER.warning("public feed %s failed: %s", self._provider_of(url), exc)
             return None
 
     async def find_token(self, address: str) -> dict[str, Any] | None:
         """Identify a contract (chain, symbol, name) from DexScreener - free, no GMGN quota."""
-        payload = await self._get(f"{DEXSCREENER_BASE}/latest/dex/tokens/{address}")
+        try:
+            payload = await self._request(f"{DEXSCREENER_BASE}/latest/dex/tokens/{address}")
+        except ProviderError as exc:
+            LOGGER.warning("DexScreener could not identify the contract (%s); trying GeckoTerminal", exc)
+            provider_health.record_failover("dexscreener", "geckoterminal")
+            return await self._find_token_gecko(address)
         pairs = payload.get("pairs") if isinstance(payload, dict) else None
         best: dict[str, Any] | None = None
         best_liq = -1.0
@@ -128,6 +184,25 @@ class PublicMarkets:
                 best_liq = liquidity
                 best = {"chain": chain, "address": base.get("address") or address,
                         "symbol": base.get("symbol"), "name": base.get("name"), "liquidity_usd": liquidity}
+        return best
+
+    async def _find_token_gecko(self, address: str) -> dict[str, Any] | None:
+        """Failover identification through GeckoTerminal's pool search (same result shape as DexScreener's)."""
+        payload = await self._get(f"{GECKO_BASE}/search/pools", query=address)
+        best: dict[str, Any] | None = None
+        best_liq = -1.0
+        for pool in (payload.get("data") if isinstance(payload, dict) else None) or []:
+            base = (((pool.get("relationships") or {}).get("base_token") or {}).get("data") or {}).get("id", "")
+            network, _, token = base.partition("_")
+            chain = GECKO_REVERSE.get(network)
+            if not chain or token.lower() != address.lower():
+                continue
+            attrs = pool.get("attributes") or {}
+            liquidity = _num(attrs.get("reserve_in_usd")) or 0.0
+            if liquidity > best_liq:
+                best_liq = liquidity
+                symbol = str(attrs.get("name") or "").split(" / ")[0].strip() or None
+                best = {"chain": chain, "address": token, "symbol": symbol, "name": None, "liquidity_usd": liquidity}
         return best
 
     async def gecko_trending(self, chain: str, limit: int = 20) -> list[dict[str, Any]]:
