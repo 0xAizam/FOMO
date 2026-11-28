@@ -1,166 +1,186 @@
-import httpx
+from datetime import UTC, datetime, timedelta
 
-from app.providers.public_markets import PublicMarkets, parse_gecko_pool
-from app.services.discovery import build_ranking, merge_candidate, score_candidate
+import pytest
 
-MINT = "8Cvy12PCoCH9z7cnoTVcuWxDm8NCapwY9UP2hEb1pump"
+from app.database.models import FeedSnapshot, TokenLifecycleEvent
+from app.services import discovery_filters as df
+from tests.unit.test_api_v1 import Env
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 
 
-def row(**kwargs):
-    base = {"chain": "sol", "address": MINT, "symbol": "1sol", "liquidity_usd": 50_000}
-    base.update(kwargs)
+def row(sym, chain="sol", **kw):
+    base = {"chain": chain, "symbol": sym, "address": f"ADDR{sym}" + "x" * 30, "heat": 60.0, "liquidity_usd": 80_000.0,
+            "market_cap_usd": 800_000.0, "volume_usd": 120_000.0, "holders": 900, "flags": [], "security_status": "ok",
+            "rug_ratio": 0.05, "smart_money": {"smart_buyers": 3, "level": "strong", "net_usd": 9000.0},
+            "open_timestamp": int((NOW - timedelta(hours=5)).timestamp())}
+    base.update(kw)
     return base
 
 
-def pool_with(*sources_rows):
-    pool = {}
-    for source, data, rank, size in sources_rows:
-        merge_candidate(pool, data, source, rank, size)
-    return pool
+def names(rows):
+    return sorted(r["symbol"] for r in rows)
 
 
-def test_quote_tokens_never_become_candidates():
-    pool = {}
-    merge_candidate(pool, row(address="So11111111111111111111111111111111111111112", symbol="SOL"), "hot_search")
-    merge_candidate(pool, row(symbol="USDC"), "hot_search")
-    assert pool == {}
+def test_numeric_filters_and_text_search():
+    rows = [row("A"), row("B", liquidity_usd=5_000.0), row("C", market_cap_usd=50_000_000.0), row("D", chain="bsc", holders=10)]
+    assert names(df.apply_filters(rows, {"min_liquidity_usd": 10_000}, now=NOW)[0]) == ["A", "C", "D"]
+    assert names(df.apply_filters(rows, {"max_market_cap_usd": 1_000_000}, now=NOW)[0]) == ["A", "B", "D"]
+    assert names(df.apply_filters(rows, {"min_holders": 500, "chain": "sol"}, now=NOW)[0]) == ["A", "B", "C"]
+    assert names(df.apply_filters(rows, {"q": "addrc"}, now=NOW)[0]) == ["C"]
+    assert names(df.apply_filters(rows, {"min_volume_usd": 200_000}, now=NOW)[0]) == []
 
 
-def test_agreeing_sources_beat_a_single_source():
-    single = pool_with(("gmgn_trending_5m", row(), 3, 30))
-    multi = pool_with(
-        ("gmgn_trending_5m", row(), 3, 30), ("hot_search", row(), 2, 30),
-        ("gecko_trending", row(), 4, 20),
-    )
-    multi[next(iter(multi))]["smart_money"] = {
-        "buyers": 4, "smart_buyers": 3, "kol_buyers": 1, "buy_usd": 3000, "level": "strong", "flags": [],
-    }
-    a = score_candidate(next(iter(single.values())))
-    b = score_candidate(next(iter(multi.values())))
-    assert b["heat"] > a["heat"] + 30
-    assert "independent signals agree" in " ".join(b["reasons"])
+def test_a_missing_value_never_passes_and_is_counted():
+    rows = [row("A"), row("B", liquidity_usd=None), row("C", holders=None)]
+    kept, dropped = df.apply_filters(rows, {"min_liquidity_usd": 1}, now=NOW)
+    assert names(kept) == ["A", "C"] and dropped == 1
+    kept, dropped = df.apply_filters(rows, {"min_liquidity_usd": 1, "min_holders": 1}, now=NOW)
+    assert names(kept) == ["A"] and dropped == 2
+    nothing_known = row("N", open_timestamp=None)
+    assert df.apply_filters([nothing_known], {"max_age_hours": 24}, now=NOW) == ([], 1)
 
 
-def test_honeypot_and_rug_risk_are_punished():
-    base = pool_with(("gmgn_trending_5m", row(), 1, 30), ("hot_search", row(), 1, 30))
-    clean = score_candidate(next(iter(base.values())))
-    risky = pool_with(
-        ("gmgn_trending_5m", row(rug_ratio=0.6, is_wash_trading=True, bundler_rate=0.7), 1, 30),
-        ("hot_search", row(), 1, 30),
-    )
-    risk = score_candidate(next(iter(risky.values())))
-    assert risk["heat"] < clean["heat"] - 30
-    assert any("rug" in f for f in risk["flags"]) and "wash trading" in risk["flags"]
-    honey = pool_with(("gmgn_trending_5m", row(is_honeypot=True), 1, 30), ("hot_search", row(), 1, 30))
-    result = score_candidate(next(iter(honey.values())))
-    assert result["heat"] <= 10 and "HONEYPOT" in result["flags"]
+def test_age_accepts_seconds_milliseconds_and_iso():
+    old = (NOW - timedelta(hours=30))
+    rows = [row("S", open_timestamp=int(old.timestamp())), row("M", open_timestamp=int(old.timestamp() * 1000)),
+            row("I", open_timestamp=None, created_at=old.isoformat()), row("Y")]
+    kept, _ = df.apply_filters(rows, {"max_age_hours": 24}, now=NOW)
+    assert names(kept) == ["Y"]
+    assert df.age_hours(rows[1], NOW) == pytest.approx(30, abs=0.01) and df.age_hours(rows[2], NOW) == pytest.approx(30, abs=0.01)
 
 
-def test_low_liquidity_and_paid_boost_flags():
-    pool = pool_with(("dex_boost", row(liquidity_usd=900), 1, 10))
-    result = score_candidate(next(iter(pool.values())), min_liquidity=5000)
-    assert "paid promotion" in result["flags"]
-    assert any(flag.startswith("low liquidity") for flag in result["flags"])
+def test_smart_money_risk_flag_and_lifecycle_filters():
+    rows = [row("A"), row("B", smart_money={"smart_buyers": 1, "level": "weak", "net_usd": -500.0}), row("C", smart_money=None),
+            row("D", flags=["HONEYPOT"]), row("E", security_status="unverified", rug_ratio=0.6)]
+    assert names(df.apply_filters(rows, {"min_smart_buyers": 2}, now=NOW)[0]) == ["A", "D", "E"]
+    assert names(df.apply_filters(rows, {"min_smart_level": "strong"}, now=NOW)[0]) == ["A", "D", "E"]
+    assert names(df.apply_filters(rows, {"min_net_inflow_usd": 1}, now=NOW)[0]) == ["A", "D", "E"]
+    assert names(df.apply_filters(rows, {"exclude_flagged": True}, now=NOW)[0]) == ["A", "B", "C", "E"]
+    assert names(df.apply_filters(rows, {"verified_only": True}, now=NOW)[0]) == ["A", "B", "C", "D"]
+    assert names(df.apply_filters(rows, {"max_rug_ratio": 0.1}, now=NOW)[0]) == ["A", "B", "C", "D"]
+    stages = {("sol", rows[0]["address"].lower()): "accumulation", ("sol", rows[1]["address"].lower()): "declining"}
+    assert names(df.apply_filters(rows, {"lifecycle": "accumulation,momentum"}, stages, NOW)[0]) == ["A"]
+    assert df.apply_filters(rows, {"lifecycle": "accumulation"}, {}, NOW)[0] == []         # unknown lifecycle never matches
 
 
-def test_first_source_wins_identity_later_fill_gaps():
-    pool = {}
-    merge_candidate(pool, row(market_cap_usd=1000, rug_ratio=0.1), "gmgn_trending_5m", 1, 10)
-    merge_candidate(pool, row(market_cap_usd=9999, change_1h=5.0), "gecko_trending", 1, 10)
-    candidate = next(iter(pool.values()))
-    assert candidate["market_cap_usd"] == 1000 and candidate["change_1h"] == 5.0
+def test_normalize_validates_and_every_preset_is_valid():
+    assert df.normalize({"min_heat": "55", "exclude_flagged": True, "q": ""}) == {"min_heat": 55.0, "exclude_flagged": True}
+    for bad in ({"nope": 1}, {"min_heat": "abc"}, {"min_smart_level": "huge"}, {"max_rug_ratio": 3}):
+        with pytest.raises(ValueError):
+            df.normalize(bad)
+    for name, preset in df.PRESETS.items():
+        assert df.normalize(preset["params"]), name
 
 
-def test_ranking_sorted_and_strips_internal_sources():
-    pool = pool_with(("gmgn_trending_5m", row(), 1, 30), ("hot_search", row(), 1, 30))
-    merge_candidate(pool, row(address="Other111", symbol="OTH"), "dex_boost", 1, 5)
-    ranked = build_ranking(pool)
-    assert ranked[0]["heat"] >= ranked[1]["heat"]
-    assert isinstance(ranked[0]["sources"], list)
+# ---------------------------------------------------------------- API
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    environment = Env(tmp_path, monkeypatch)
+    yield environment
+    environment.close()
 
 
-def test_parse_gecko_pool():
-    pool = {
-        "attributes": {
-            "name": "FIONA / WETH", "base_token_price_usd": "0.0013", "market_cap_usd": None,
-            "fdv_usd": "1328179.9", "reserve_in_usd": "92466.49",
-            "price_change_percentage": {"m5": "4.7", "h1": "1.6", "h24": "-57.9"},
-            "volume_usd": {"h1": "111496.8", "h24": "5100301.0"},
-            "transactions": {"h1": {"buys": 217, "sells": 97}},
-        },
-        "relationships": {"base_token": {"data": {"id": "base_0xabc"}}},
-    }
-    parsed = parse_gecko_pool("base", pool, 2)
-    assert parsed["address"] == "0xabc" and parsed["symbol"] == "FIONA"
-    assert parsed["market_cap_usd"] == 1328179.9 and parsed["change_5m"] == 4.7 and parsed["rank"] == 2
-    assert parse_gecko_pool("base", {"attributes": {}, "relationships": {}}, 1) is None
+def seed(env, objs):
+    async def go(session):
+        session.add_all(objs)
+        await session.commit()
+
+    env.run(go)
 
 
-async def test_public_feeds_never_raise_on_http_errors():
-    transport = httpx.MockTransport(lambda request: httpx.Response(500))
-    markets = PublicMarkets(client=httpx.AsyncClient(transport=transport))
-    assert await markets.gecko_trending("sol") == []
-    assert await markets.dexscreener_boosted(["sol"]) == []
+def hot_snapshot():
+    now = datetime.now(UTC)
+    return FeedSnapshot(key="hot_tokens", payload=[
+        row("AAA", open_timestamp=int((now - timedelta(hours=3)).timestamp())),
+        row("BBB", liquidity_usd=3_000.0, open_timestamp=int((now - timedelta(hours=3)).timestamp())),
+        row("CCC", open_timestamp=int((now - timedelta(days=9)).timestamp()), flags=["rug risk 40%"]),
+        row("DDD", chain="bsc", smart_money=None)])
 
 
-async def test_dexscreener_boost_enrichment():
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/token-boosts/top/v1"):
-            return httpx.Response(200, json=[
-                {"chainId": "solana", "tokenAddress": MINT},
-                {"chainId": "elysium", "tokenAddress": "zzz"},
-            ])
-        return httpx.Response(200, json=[{
-            "baseToken": {"address": MINT, "symbol": "1sol"}, "priceUsd": "0.01",
-            "liquidity": {"usd": 12345}, "marketCap": 50000,
-            "priceChange": {"h1": 3.0}, "volume": {"h24": 9000},
-        }])
-
-    markets = PublicMarkets(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    rows = await markets.dexscreener_boosted(["sol"])
-    assert len(rows) == 1 and rows[0]["address"] == MINT and rows[0]["liquidity_usd"] == 12345
+def test_tokens_endpoint_filters_presets_and_reports_what_was_applied(env):
+    seed(env, [hot_snapshot()])
+    client = env.client()
+    body = client.get("/api/v1/tokens?min_liquidity_usd=10000&max_age_hours=24&min_smart_buyers=2").json()
+    assert [t["symbol"] for t in body["data"]] == ["AAA"] and body["meta"]["filters_applied"]["max_age_hours"] == 24
+    preset = client.get("/api/v1/tokens?preset=fresh_smart_money").json()
+    assert [t["symbol"] for t in preset["data"]] == ["AAA"]
+    override = client.get("/api/v1/tokens?preset=fresh_smart_money&min_liquidity_usd=1").json()   # explicit parameters win
+    assert sorted(t["symbol"] for t in override["data"]) == ["AAA", "BBB"]
+    assert client.get("/api/v1/tokens?preset=nope").status_code == 422
+    assert client.get("/api/v1/tokens?min_smart_level=huge").status_code == 422
+    assert len(client.get("/api/v1/tokens").json()["data"]) == 4                       # no filter: nothing dropped
+    assert client.get("/api/v1/tokens?exclude_flagged=true").json()["meta"]["pagination"]["total"] == 3
 
 
-def test_chain_lists_split_gmgn_and_public_only():
-    from app.config.settings import Settings
+def test_lifecycle_filter_uses_the_latest_stored_stage(env):
+    seed(env, [hot_snapshot()])
+    addr = row("AAA")["address"]
+    seed(env, [TokenLifecycleEvent(chain="sol", token_address=addr, stage="momentum", confidence="high", at=datetime.now(UTC) - timedelta(hours=5)),
+               TokenLifecycleEvent(chain="sol", token_address=addr, stage="accumulation", previous_stage="momentum", confidence="high",
+                                   at=datetime.now(UTC) - timedelta(hours=1))])
+    client = env.client()
+    assert [t["symbol"] for t in client.get("/api/v1/tokens?lifecycle=accumulation").json()["data"]] == ["AAA"]
+    assert client.get("/api/v1/tokens?lifecycle=momentum").json()["data"] == []
 
-    s = Settings(_env_file=None, gmgn_chains="sol, robinhood, elysium, bogus")
-    assert s.chain_list == ["sol", "robinhood", "elysium"]
-    assert s.gmgn_chain_list == ["sol", "robinhood"]  # elysium is not a GMGN chain
+
+def test_presets_endpoint_and_saved_filters_lifecycle(env):
+    seed(env, [hot_snapshot()])
+    client = env.client()
+    catalog = client.get("/api/v1/discovery/presets").json()["data"]
+    assert {p["name"] for p in catalog["presets"]} >= {"fresh_smart_money", "safe_momentum"} and len(catalog["filters"]) >= 15
+    saved = client.post("/api/v1/discovery/filters", json={"name": "liquid", "params": {"min_liquidity_usd": 10000}})
+    assert saved.status_code == 201
+    fid = saved.json()["data"]["id"]
+    assert client.post("/api/v1/discovery/filters", json={"name": "liquid", "params": {"min_heat": 1}}).status_code == 422     # duplicate name
+    assert client.post("/api/v1/discovery/filters", json={"name": "bad", "params": {"nope": 1}}).status_code == 422
+    assert client.post("/api/v1/discovery/filters", json={"name": "empty", "params": {}}).status_code == 422
+    assert [f["name"] for f in client.get("/api/v1/discovery/filters").json()["data"]] == ["liquid"]
+    assert sorted(t["symbol"] for t in client.get(f"/api/v1/tokens?saved={fid}").json()["data"]) == ["AAA", "CCC", "DDD"]
+    assert client.get("/api/v1/tokens?saved=999").status_code == 404
+    assert client.delete(f"/api/v1/discovery/filters/{fid}").status_code == 200 and client.delete(f"/api/v1/discovery/filters/{fid}").status_code == 404
 
 
-async def test_nameless_stock_ticker_is_resolved_via_token_info():
-    from app.services.discovery import resolve_unnamed_tickers
+def test_saved_filters_and_favorites_are_per_account_with_limits(env):
+    from app.services import accounts
 
-    class Client:
-        calls = 0
+    async def mk(session):
+        for name in ("alice", "bobby_b"):
+            await accounts.create_user(session, name, "correct horse battery")
 
-        async def token_info(self, chain, address):
-            Client.calls += 1
-            return {"name": "SpaceX - Backpack Securities" if address == "Spcx" else "Doge Meme"}
+    env.run(mk)
+    client = env.client()
+    tok = {n: {"Authorization": "Bearer " + client.post("/api/v1/auth/login", json={"username": n, "password": "correct horse battery"}).json()["data"]["token"]}
+           for n in ("alice", "bobby_b")}
+    fid = client.post("/api/v1/discovery/filters", json={"name": "mine", "params": {"min_heat": 10}}, headers=tok["alice"]).json()["data"]["id"]
+    assert client.get("/api/v1/discovery/filters", headers=tok["bobby_b"]).json()["data"] == []
+    assert client.delete(f"/api/v1/discovery/filters/{fid}", headers=tok["bobby_b"]).status_code == 404
+    assert client.get(f"/api/v1/tokens?saved={fid}", headers=tok["bobby_b"]).status_code == 404
+    fav = {"chain": "sol", "address": "F" * 40, "symbol": "FAV"}
+    assert client.post("/api/v1/favorites", json=fav, headers=tok["alice"]).status_code == 201
+    assert client.post("/api/v1/favorites", json=fav, headers=tok["alice"]).status_code == 422
+    assert client.get("/api/v1/favorites", headers=tok["bobby_b"]).json()["data"] == []
+    assert client.post("/api/v1/favorites", json={**fav, "address": "../etc/passwd" + "a" * 10}, headers=tok["alice"]).status_code == 422
+    assert client.delete(f"/api/v1/favorites/sol/{'F' * 40}", headers=tok["bobby_b"]).status_code == 404
+    assert client.delete(f"/api/v1/favorites/sol/{'F' * 40}", headers=tok["alice"]).status_code == 200
+    env.settings_limit = None
 
-    pool = {}
-    merge_candidate(pool, {"chain": "sol", "address": "Spcx", "symbol": "SPCX"}, "gecko_trending", 1, 5)
-    merge_candidate(pool, {"chain": "sol", "address": "Meme", "symbol": "NVDA"}, "gecko_trending", 2, 5)
-    merge_candidate(pool, {"chain": "sol", "address": "Plain", "symbol": "WIF"}, "gecko_trending", 3, 5)
 
-    class Snap:  # minimal in-memory stand-in for the snapshot table
-        store = {}
+def test_limits_apply_to_accounts_but_not_to_the_owner(env, monkeypatch):
+    from app.config.settings import get_settings
+    from app.services import accounts
 
-    import app.services.discovery as discovery
+    async def mk(session):
+        await accounts.create_user(session, "alice", "correct horse battery")
 
-    async def load(_session, key):
-        return Snap.store.get(key), None
-
-    async def save(_session, key, payload):
-        Snap.store[key] = payload
-
-    original = discovery.load_snapshot, discovery.save_snapshot
-    discovery.load_snapshot, discovery.save_snapshot = load, save
-    try:
-        found = await resolve_unnamed_tickers(None, Client(), pool, set())
-        assert found == {"spcx"} and Client.calls == 2  # WIF is not a stock ticker, no lookup
-        await resolve_unnamed_tickers(None, Client(), pool, set())
-        assert Client.calls == 2  # cached: never looked up twice
-    finally:
-        discovery.load_snapshot, discovery.save_snapshot = original
+    env.run(mk)
+    limited = get_settings().model_copy(update={"max_saved_filters_per_user": 1, "max_favorites_per_user": 1})
+    monkeypatch.setattr("app.api.v1.discovery.get_settings", lambda: limited)
+    client = env.client()
+    headers = {"Authorization": "Bearer " + client.post("/api/v1/auth/login", json={"username": "alice", "password": "correct horse battery"}).json()["data"]["token"]}
+    assert client.post("/api/v1/discovery/filters", json={"name": "a", "params": {"min_heat": 1}}, headers=headers).status_code == 201
+    refused = client.post("/api/v1/discovery/filters", json={"name": "b", "params": {"min_heat": 2}}, headers=headers)
+    assert refused.status_code == 422 and "limit" in refused.json()["error"]["message"]
+    for i in range(3):                                                                   # the local owner is not limited
+        assert client.post("/api/v1/discovery/filters", json={"name": f"o{i}", "params": {"min_heat": 1}}).status_code == 201

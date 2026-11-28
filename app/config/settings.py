@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     wallet_registry_profits_hours: float = Field(default=24, ge=1)   # same, for every other known wallet
     early_entry_window_hours: float = Field(default=24, gt=0, le=168)
     early_entry_budget: int = Field(default=3, ge=1, le=20)          # GMGN requests per pass for early entries
+    max_saved_filters_per_user: int = Field(default=20, ge=0, le=500)
+    max_favorites_per_user: int = Field(default=200, ge=0, le=5000)
     max_bots_per_user: int = Field(default=3, ge=0, le=100)  # tenant limit for role=user accounts
     bot_encryption_key: str | None = None  # Fernet key for bot tokens added in the dashboard (else a local key file)
     # Signal intelligence: stored consensus signals and their evaluation.

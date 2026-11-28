@@ -556,6 +556,30 @@ class TokenLifecycleEvent(Base):
     __table_args__ = (Index("ix_tle_token", "chain", "token_address", "at"),)
 
 
+class SavedFilter(Base):
+    """A named set of token-discovery filters (owner_user_id None = the local owner)."""
+
+    __tablename__ = "saved_filters"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_user_id: Mapped[int | None]
+    name: Mapped[str] = mapped_column(String(80))
+    params: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_saved_filters_owner", "owner_user_id"),)
+
+
+class FavoriteToken(Base):
+    __tablename__ = "favorite_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_user_id: Mapped[int | None]
+    chain: Mapped[str] = mapped_column(String(20))
+    address: Mapped[str] = mapped_column(String(120))
+    symbol: Mapped[str | None] = mapped_column(String(100))
+    note: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("ix_favorites_owner", "owner_user_id"),)
+
+
 class FeedSnapshot(Base):
     """Latest computed feed (e.g. hot tokens) shared between worker and API."""
 

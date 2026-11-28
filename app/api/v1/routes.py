@@ -15,10 +15,12 @@ from app.api.v1.common import (
     Access,
     ApiError,
     Page,
+    Principal,
     ok,
     paged,
     pagination,
     parse_time,
+    require_access,
 )
 from app.config.settings import get_settings
 from app.database.migrate import schema_status
@@ -81,7 +83,7 @@ def _gmgn_configured() -> bool:
 TOKEN_SORTS = {"heat", "market_cap_usd", "liquidity_usd", "volume_usd", "change_1h", "change_5m"}
 
 
-@router.get("/tokens", summary="Ranked hot tokens (Token Radar)")
+@router.get("/tokens", summary="Ranked hot tokens (Token Radar) with advanced filters")
 async def list_tokens(
     chain: str | None = Query(None, pattern=CHAIN_PATTERN),
     min_heat: float = Query(0, ge=0, le=100),
@@ -89,26 +91,55 @@ async def list_tokens(
     min_market_cap_usd: float = Query(0, ge=0),
     verified_only: bool = Query(False, description="only tokens whose security was actually checked"),
     q: str | None = Query(None, max_length=80, description="symbol or address contains"),
+    max_market_cap_usd: float | None = Query(None, ge=0), min_volume_usd: float | None = Query(None, ge=0),
+    min_holders: int | None = Query(None, ge=0), max_age_hours: float | None = Query(None, gt=0),
+    min_buy_sell_ratio: float | None = Query(None, ge=0), min_smart_buyers: int | None = Query(None, ge=0),
+    min_smart_level: str | None = Query(None, pattern="^(weak|medium|strong|very_strong)$"),
+    min_net_inflow_usd: float | None = None, max_rug_ratio: float | None = Query(None, ge=0, le=1),
+    exclude_flagged: bool = False, lifecycle: str | None = Query(None, max_length=200, description="comma list of lifecycle stages"),
+    preset: str | None = Query(None, description="a preset from /discovery/presets (explicit parameters win)"),
+    saved: int | None = Query(None, description="id of one of your saved filters (explicit parameters win)"),
     sort: str = Query("heat", pattern="^(" + "|".join(sorted(TOKEN_SORTS)) + ")$"),
     order: str = Query("desc", pattern="^(asc|desc)$"),
     page: Page = Depends(pagination),
+    principal: Principal = Depends(require_access),
     session: AsyncSession = Depends(get_session),
 ):
+    from sqlalchemy import select as sa_select
+
+    from app.database.models import SavedFilter, TokenLifecycleEvent
+    from app.services import discovery_filters as df
+
+    explicit = {"chain": chain, "min_heat": min_heat, "min_liquidity_usd": min_liquidity_usd, "min_market_cap_usd": min_market_cap_usd,
+                "verified_only": verified_only, "q": q, "max_market_cap_usd": max_market_cap_usd, "min_volume_usd": min_volume_usd,
+                "min_holders": min_holders, "max_age_hours": max_age_hours, "min_buy_sell_ratio": min_buy_sell_ratio,
+                "min_smart_buyers": min_smart_buyers, "min_smart_level": min_smart_level, "min_net_inflow_usd": min_net_inflow_usd,
+                "max_rug_ratio": max_rug_ratio, "exclude_flagged": exclude_flagged, "lifecycle": lifecycle}
+    base: dict = {}
+    if preset:
+        if preset not in df.PRESETS:
+            raise ApiError(422, "validation_error", "unknown preset; see /api/v1/discovery/presets")
+        base.update(df.PRESETS[preset]["params"])
+    if saved is not None:
+        row = await session.get(SavedFilter, saved)
+        if row is None or row.owner_user_id != principal.user_id:
+            raise ApiError(404, "not_found", "unknown saved filter")
+        base.update(row.params)
+    try:
+        filters = df.normalize({**base, **{k: v for k, v in explicit.items() if v not in (None, "", False, 0)}})
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
     rows, updated = await sm.load_snapshot(session, "hot_tokens")
     rows = list(rows or [])
-    needle = (q or "").lower()
-    rows = [
-        r for r in rows
-        if (not chain or r.get("chain") == chain) and (r.get("heat") or 0) >= min_heat
-        and (r.get("liquidity_usd") or 0) >= min_liquidity_usd
-        and (r.get("market_cap_usd") or 0) >= min_market_cap_usd
-        and (not verified_only or r.get("security_status") == "ok")
-        and (not needle or needle in str(r.get("symbol") or "").lower() or needle in str(r.get("address") or "").lower())
-    ]
+    stages: dict = {}
+    if filters.get("lifecycle"):
+        events = (await session.scalars(sa_select(TokenLifecycleEvent).order_by(TokenLifecycleEvent.at))).all()
+        stages = {(e.chain, e.token_address.lower()): e.stage for e in events}  # the latest event per token wins
+    rows, dropped = df.apply_filters(rows, filters, stages)
     known = sorted((r for r in rows if r.get(sort) is not None), key=lambda r: r[sort], reverse=(order == "desc"))
     rows = known + [r for r in rows if r.get(sort) is None]  # missing values always last
-    return paged(rows, page, as_of=updated, age_seconds=_age(updated),
-                 source="gmgn trending + public feeds, scored by FOMO")
+    return paged(rows, page, as_of=updated, age_seconds=_age(updated), filters_applied=filters, dropped_missing=dropped,
+                 source="gmgn trending + public feeds, scored by FOMO (filters read the stored snapshot: no provider requests)")
 
 
 @router.get("/tokens/{address}/risk", summary="Safety verdict and holder-distribution risk for one contract")

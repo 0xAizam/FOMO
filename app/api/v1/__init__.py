@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.v1.accounts import public as auth_router
 from app.api.v1.accounts import router as accounts_router
 from app.api.v1.bots import router as bots_router
+from app.api.v1.discovery import router as discovery_router
 from app.api.v1.intelligence import router as intelligence_router
 from app.api.v1.routes import router as core_router
 from app.api.v1.signals import router as signals_router
@@ -17,6 +18,7 @@ router.include_router(wallet_behavior_router)  # before wallets: /wallets/rankin
 router.include_router(wallets_router)
 router.include_router(intelligence_router)
 router.include_router(signals_router)
+router.include_router(discovery_router)
 router.include_router(bots_router)
 router.include_router(auth_router)
 router.include_router(accounts_router)
