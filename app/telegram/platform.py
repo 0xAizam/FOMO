@@ -312,9 +312,11 @@ class BotManager:
         if hub:
             await hub.aclose()
 
-    async def send(self, bot_id: int, chat_id: int, html: str) -> bool:
+    async def send(self, bot_id: int, chat_id: int, html: str, token: tuple[str, str] | None = None) -> bool:
         hub = self.hubs.get(bot_id)
-        return bool(hub and await hub.send(html, html=True, chat_ids=[chat_id]))
+        return bool(hub and await hub.send(html, html=True, chat_ids=[chat_id], token=token))
+
+    send.accepts_token = True  # alert rules then pass (chain, address) so the message gets the token buttons
 
     async def deliver(self) -> dict[str, int]:
         async with self._session_factory() as session:

@@ -28,7 +28,7 @@ def isolated(tmp_path, monkeypatch):
         started.append((self.bot_id, self._token))
         await asyncio.sleep(3600)
 
-    async def fake_send(self, text, html=False, chat_ids=None):
+    async def fake_send(self, text, html=False, chat_ids=None, token=None):
         sent.append((self.bot_id, chat_ids, text))
         return True
 

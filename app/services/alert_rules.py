@@ -213,9 +213,10 @@ def _error(exc: Exception | None) -> str:
     return (f"{type(exc).__name__} while sending" if exc else "Telegram refused or could not deliver the message")[:300]
 
 
-async def _attempt(send: Send, bot_id: int, chat_id: int, text: str) -> tuple[bool, str | None]:
+async def _attempt(send: Send, bot_id: int, chat_id: int, text: str, token: tuple[str, str] | None = None) -> tuple[bool, str | None]:
     try:
-        return (True, None) if await send(bot_id, chat_id, text) else (False, _error(None))
+        delivered = await send(bot_id, chat_id, text, token) if token and getattr(send, "accepts_token", False) else await send(bot_id, chat_id, text)
+        return (True, None) if delivered else (False, _error(None))
     except Exception as exc:  # one bad chat must not stop the others
         LOGGER.warning("alert delivery failed: %s", type(exc).__name__)
         return False, _error(exc)
@@ -228,6 +229,10 @@ def _record_failure(row: AlertDelivery, error: str | None, now: datetime) -> Non
     else:
         row.status = "failed"
         row.next_retry_at = now + timedelta(minutes=RETRY_MINUTES[row.attempts - 1])
+
+
+def event_token(event: Event) -> tuple[str, str] | None:
+    return (event.chain, event.token) if event.chain and event.token else None
 
 
 async def _drop_stocks(session: AsyncSession, events: list[Event]) -> list[Event]:
@@ -270,7 +275,7 @@ async def dispatch(session: AsyncSession, send: Send, now: datetime | None = Non
                 if row is not None:
                     if row.status == "failed" and row.next_retry_at and _aware(row.next_retry_at) <= now and budget > 0:
                         budget -= 1
-                        ok, error = await _attempt(send, rule.bot_id, int(user.chat_id), row.text or event.text)
+                        ok, error = await _attempt(send, rule.bot_id, int(user.chat_id), row.text or event.text, event_token(event))
                         row.attempts += 1
                         if ok:
                             row.status, row.next_retry_at, row.last_error = "sent", None, None
@@ -297,7 +302,7 @@ async def dispatch(session: AsyncSession, send: Send, now: datetime | None = Non
                     continue                                  # picked up on the next pass
                 budget -= 1
                 text = icon + event.text
-                ok, error = await _attempt(send, rule.bot_id, int(user.chat_id), text)
+                ok, error = await _attempt(send, rule.bot_id, int(user.chat_id), text, event_token(event))
                 row = AlertDelivery(rule_id=rule.id, bot_user_id=user.id, dedupe_key=event.key, sent_at=now, attempts=1,
                                     subject=event.subject, kind=event.kind, priority=rule.priority, text=text[:4000],
                                     status="sent" if ok else "failed")

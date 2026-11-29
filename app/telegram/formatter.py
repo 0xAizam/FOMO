@@ -248,6 +248,90 @@ def received_line(m: dict[str, Any]) -> str:
             f"their tokens by transfer and never bought them on the market" + (f" - biggest: {top}" if top else "") + ".")
 
 
+CALLBACK_MAX = 64   # Telegram's limit for callback_data (bytes)
+TIMEFRAMES = ("5m", "15m", "1h")
+
+
+def callback_data(action: str, chain: str, address: str) -> str | None:
+    data = f"t:{action}:{chain}:{address}"
+    return data if len(data.encode()) <= CALLBACK_MAX else None
+
+
+def token_buttons(chain: str | None, address: str | None):
+    """Buttons under a message about ONE token: Check, Holders, Trades and the chart timeframes. None when there is no token."""
+    if not chain or not address:
+        return None
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    def button(text: str, action: str):
+        data = callback_data(action, chain, address)
+        return InlineKeyboardButton(text=text, callback_data=data) if data else None
+
+    rows = [
+        [button("🔍 Check", "chk"), button("👥 Holders", "hol"), button("🧾 Trades", "trd")],
+        [button(f"📈 {tf}", f"c{tf}") for tf in TIMEFRAMES],
+    ]
+    rows = [[b for b in row if b] for row in rows]
+    rows = [row for row in rows if row]
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+def list_buttons(rows: list[dict[str, Any]], limit: int = 6):
+    """One row of buttons per token for list messages (/hot, /smart): Check, Holders, Trades, Chart menu."""
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    keyboard = []
+    for row in rows[:limit]:
+        chain, address = row.get("chain"), row.get("address")
+        if not chain or not address:
+            continue
+        label = str(row.get("symbol") or short(address))[:10]
+        entries = [("🔍 " + label, "chk"), ("👥", "hol"), ("🧾", "trd"), ("📈", "cm")]
+        buttons = [InlineKeyboardButton(text=t, callback_data=d) for t, a in entries if (d := callback_data(a, chain, address))]
+        if buttons:
+            keyboard.append(buttons)
+    return InlineKeyboardMarkup(inline_keyboard=keyboard) if keyboard else None
+
+
+def timeframe_buttons(chain: str, address: str):
+    """Shown after the chart button of a list row: pick the timeframe."""
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    buttons = [InlineKeyboardButton(text=f"📈 {tf}", callback_data=d) for tf in TIMEFRAMES if (d := callback_data(f"c{tf}", chain, address))]
+    return InlineKeyboardMarkup(inline_keyboard=[buttons]) if buttons else None
+
+
+def format_holders(report: dict[str, Any], limit: int = 15) -> str:
+    """The holder view behind the Holders button: who holds the token and how each wallet got it."""
+    chain = report.get("chain")
+    name = escape(str(report.get("symbol") or report.get("name") or short(report.get("address"))))
+    count = report.get("holder_count")
+    lines = [f"👥 <b>Holders · {name}</b> <i>{escape(str(chain))}</i> — {count if count is not None else '—'} holders in total"]
+    holders = report.get("holders")
+    if not holders:
+        lines.append("ℹ️ GMGN returned no holder list for this token" + (f" ({escape(str(report['holders_error']))})" if report.get("holders_error") else "") + ".")
+    else:
+        m = holders["metrics"]
+        lines.append(received_line(m))
+        lines.append(f"Top 10 hold <b>{m['top10_pct']:.0%}</b> · bought on the market {m['bought_pct']:.0%} · bundlers {m['bundler_pct']:.0%} · "
+                     f"creator/dev {m['dev_pct']:.0%} · snipers {m['sniper_pct']:.0%} · biggest linked cluster {m['largest_cluster_pct']:.0%} "
+                     f"({m['largest_cluster_wallets']} wallets)")
+        lines.append(f"Risk score <b>{holders['risk']['score']}/100</b> ({holders['risk']['level']}) - top 100 holders only.")
+        lines.append("<b>Biggest holders</b> (pools / LP excluded):")
+        for node in [n for n in holders["nodes"] if "pool" not in n["roles"]][:limit]:
+            origin = ORIGIN_LABEL.get(node["origin"], node["origin"])
+            if node["origin"] == "received" and node.get("received_from"):
+                origin += f" from <code>{escape(short(node['received_from']))}</code>"
+            roles = f" [{escape(','.join(node['roles']))}]" if node["roles"] else ""
+            cluster = f" ◆{node['cluster']}" if node.get("cluster") else ""
+            lines.append(f"{node['rank']}. <code>{escape(short(node['address']))}</code> {node['pct']:.1%} — {origin}{roles}{cluster}")
+        for c in holders.get("clusters", [])[:3]:
+            lines.append(f"◆{c['id']}: {c['wallets']} linked wallets hold {c['pct']:.1%}")
+    if report.get("address"):
+        lines.append(token_links(chain, report["address"]))
+    return "\n".join(lines)[:4000]
+
+
 REASON_TEXT = {
     "wash_trader": "wash-trader wallets", "round_trip": "same-wallet buy+sell within 2 min", "price_outlier": "price outliers",
     "missing_data": "empty rows", "duplicate": "duplicates", "dust": "too small",

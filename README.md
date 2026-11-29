@@ -139,6 +139,8 @@ GeckoTerminal and DexScreener need **no** key.
 (*viewer* reads, *trader* also edits watchlists / wallets / rules, *admin* manages users; access can expire), its own alert settings (networks, alert types,
 minimum score / liquidity / volume, maximum risk, pause) and alert rules. Telegram commands for bot admins: `/setlevel @user trader 30`, `/rules`, `/addrule`, `/delrule`.
 
+**Buttons under every token message** (alerts, `/hot`, `/smart`, `/check`, `/trades`): **🔍 Check** (safety verdict, runs on exactly that token), **👥 Holders** (top holders, how each got the token, received-not-bought share, linked clusters), **🧾 Trades** (real buys and sells) and **📈 5m / 📈 15m / 📈 1h** (the chart of the timeframe you tap, with a trend read). In lists each token has its own row and a 📈 button that opens the timeframe choice. Only people on the access list can use them; the buttons never repeat while a request is still running.
+
 **Every Telegram alert is laid out the same way:** a plain title, *What happened*, *What this means*, *Check first* (with the contract and the `/check` and `/trades` commands) and a reminder that it is information, not advice. `/check` also shows **Received, not bought**: the share of supply held by wallets that got their tokens by transfer.
 
 **Alert kinds:** consensus signal, early entry, smart-money buy, smart-money sell, multiple smart buys, whale accumulation, whale distribution, wallet-cluster

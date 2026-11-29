@@ -35,6 +35,9 @@ Create rules in the dashboard, with `POST /api/v1/bots/{id}/rules`, or in Telegr
 * expired, muted and not-yet-registered users are skipped; a rule can target everyone on the bot or one user;
 * an event is recorded as delivered only after Telegram accepted it: failures are retried next pass, successes are never repeated.
 
+## Token buttons
+Every message about a token carries inline buttons: Check, Holders, Trades and the chart timeframes 5m / 15m / 1h (list messages get one row per token with a chart menu). They call the same code as `/check`, `/trades` and `/chart`, so a press costs the same GMGN requests as typing the command. The callback carries `t:<action>:<chain>:<address>` (always under Telegram's 64-byte limit), is validated (known chain, well-formed address, known action), refused for people who are not allowed, and ignored while the same request is still running. Alerts of extra bots get the buttons too.
+
 ## Admin buttons
 Bot admins get three extra buttons under the chat: **👥 Users**, **➕ Add user** and **➖ Remove user**. *Users* lists everyone with a ❌ button per person (asks "Remove X?" first) and a ➕ button; *Add user* asks for the @username or numeric id and the next message adds it (`/cancel` stops). The same actions exist as `/adduser`, `/removeuser`, `/users`. Normal users never see the buttons, a forged button press is refused ("Admins only"), and admins cannot be removed from the buttons.
 

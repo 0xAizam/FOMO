@@ -20,15 +20,20 @@ from app.config.settings import Settings
 from app.database.models import Alert, WatchlistItem
 from app.services import smart_money as sm
 from app.telegram.formatter import (
+    TIMEFRAMES,
     format_alert_row,
+    format_holders,
     format_hot_list,
     format_inspection,
     format_smart_list,
     format_trades,
     format_wallet,
     format_wallets,
+    list_buttons,
     money,
     short,
+    timeframe_buttons,
+    token_buttons,
     token_links,
 )
 
@@ -45,6 +50,7 @@ HELP = (
     "/alerts — recent alerts\n"
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
     "/trades &lt;contract&gt; — the real buys and sells of a token (fake ones hidden)\n"
+    "Under every token message: 🔍 Check · 👥 Holders · 🧾 Trades · 📈 5m / 15m / 1h chart buttons\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
     "/signals — recent watchlist dump-then-pump signals\n"
     "/chart &lt;contract&gt; [5m|15m|1h] — candlestick charts + trend read\n"
@@ -70,6 +76,8 @@ def normalize_user(value: str | None) -> str:
 
 
 class TelegramHub:
+    supports_buttons = True  # send(token=(chain, address)) puts Check / Holders / Trades / chart buttons under the message
+
     """Bot + broadcaster. `send()` matches the old notifier interface."""
 
     def __init__(self, settings: Settings, session_factory=None) -> None:
@@ -169,8 +177,9 @@ class TelegramHub:
             self._bot = Bot(self._token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         return self._bot
 
-    async def send(self, message: str, html: bool = False, chat_ids: list[int] | None = None) -> bool:
-        """Broadcast to every registered, un-muted chat. Plain text unless html=True."""
+    async def send(self, message: str, html: bool = False, chat_ids: list[int] | None = None,
+                   token: tuple[str, str] | None = None) -> bool:
+        """Broadcast to every registered, un-muted chat. Plain text unless html=True. ``token=(chain, address)`` adds the token buttons."""
         if not self.enabled:
             return False
         targets = chat_ids if chat_ids is not None else [c for c in self.chats if c not in self.muted]
@@ -181,11 +190,12 @@ class TelegramHub:
             return False
         sent = False
         bot = self._get_bot()
+        markup = token_buttons(*token) if token else None
         for chat in targets:
             try:
                 await bot.send_message(
                     chat, message, parse_mode="HTML" if html else None,
-                    disable_web_page_preview=True,
+                    disable_web_page_preview=True, reply_markup=markup,
                 )
                 sent = True
             except Exception as exc:
@@ -428,13 +438,15 @@ class TelegramHub:
         async def hot(message: Message, command: CommandObject | None = None) -> None:
             if await guard(message):
                 chain = chain_arg(command)
-                await message.answer(format_hot_list(await self._hot(chain), "🔥 Hot tokens" + (f" · {chain}" if chain else "")))
+                rows = await self._hot(chain)
+                await message.answer(format_hot_list(rows, "🔥 Hot tokens" + (f" · {chain}" if chain else "")), reply_markup=list_buttons(rows))
 
         @router.message(Command("smart"))
         @router.message(F.text == "🧠 Smart money")
         async def smart(message: Message, command: CommandObject | None = None) -> None:
             if await guard(message):
-                await message.answer(format_smart_list(await self._smart(chain_arg(command))))
+                rows = await self._smart(chain_arg(command))
+                await message.answer(format_smart_list(rows), reply_markup=list_buttons(rows))
 
         @router.message(Command("wallets"))
         @router.message(F.text == "👛 Wallets")
@@ -478,7 +490,7 @@ class TelegramHub:
                 if rows else "No alerts yet."
             )
 
-        async def inspect(address: str) -> dict[str, Any]:
+        async def inspect(address: str, chain: str | None = None) -> dict[str, Any]:
             from app.providers.gmgn import GmgnClient
             from app.services.inspector import inspect_token
 
@@ -488,7 +500,7 @@ class TelegramHub:
                 auto_install=False,
             )
             try:
-                return await inspect_token(client, self.settings, address)
+                return await inspect_token(client, self.settings, address, chain)
             finally:
                 await client.aclose()
 
@@ -512,34 +524,15 @@ class TelegramHub:
             except Exception as exc:
                 await message.answer(f"❌ Could not read that token: {escape_html(str(exc))[:200]}")
                 return
-            await message.answer(format_inspection(report))
+            await message.answer(format_inspection(report), reply_markup=token_buttons(report.get("chain"), report.get("address")))
 
-        @router.message(Command("chart"))
-        async def chart(message: Message, command: CommandObject) -> None:
-            if not await guard(message):
-                return
+        async def send_chart(message: Message, found: dict[str, Any], resolutions: list[str]) -> None:
+            """Candlestick image(s) with a trend read for the given timeframes; used by /chart and the chart buttons."""
             from aiogram.types import BufferedInputFile
 
             from app.providers.gmgn import GmgnClient
-            from app.services.charts import (
-                RESOLUTIONS,
-                get_chart,
-                multi_timeframe,
-                render_chart_png,
-            )
-            from app.services.inspector import resolve_token
+            from app.services.charts import get_chart, multi_timeframe, render_chart_png
 
-            parts = ((command.args or "").strip().split())
-            address = parse_address(command)
-            wanted = [p.lower() for p in parts[1:] if p.lower() in RESOLUTIONS]
-            if not address:
-                await message.answer("Usage: <code>/chart &lt;contract&gt; [5m|15m|1h]</code>")
-                return
-            found = await resolve_token(address)
-            if not found:
-                await message.answer("❌ Could not find that contract on any supported network.")
-                return
-            resolutions = wanted[:1] or ["5m", "15m", "1h"]
             await message.answer("📈 Loading charts…")
             client = GmgnClient(
                 command=self.settings.gmgn_cli_command,
@@ -562,14 +555,36 @@ class TelegramHub:
                 return
             finally:
                 await client.aclose()
-            lines = [f"<b>📈 {escape_html(str(found.get('symbol') or ''))}</b> ({found['chain']})",
+            lines = [f"<b>📈 {escape_html(str(found.get('symbol') or short(found['address'])))}</b> ({found['chain']})",
                      escape_html(multi_timeframe(analyses))]
             for res, a in analyses.items():
                 if a.get("ok"):
                     lines.append(f"<b>{res}</b>: " + escape_html("; ".join(a["notes"][:4])))
             lines.append("<i>Description of the candles only, not a prediction or advice.</i>")
             lines.append(token_links(found["chain"], found["address"]))
-            await message.answer("\n".join(lines)[:4000])
+            await message.answer("\n".join(lines)[:4000], reply_markup=token_buttons(found["chain"], found["address"]))
+
+        @router.message(Command("chart"))
+        async def chart(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+
+            from app.services.charts import (
+                RESOLUTIONS,
+            )
+            from app.services.inspector import resolve_token
+
+            parts = ((command.args or "").strip().split())
+            address = parse_address(command)
+            wanted = [p.lower() for p in parts[1:] if p.lower() in RESOLUTIONS]
+            if not address:
+                await message.answer("Usage: <code>/chart &lt;contract&gt; [5m|15m|1h]</code>")
+                return
+            found = await resolve_token(address)
+            if not found:
+                await message.answer("❌ Could not find that contract on any supported network.")
+                return
+            await send_chart(message, found, wanted[:1] or list(TIMEFRAMES))
 
         @router.message(Command("signals"))
         async def signals(message: Message) -> None:
@@ -662,6 +677,25 @@ class TelegramHub:
                 await wi_service.set_tracked(session, target[1], target[0], False)
             await message.answer("✅ Stopped tracking (stored history is kept).")
 
+        async def trades_view(address: str):
+            """(message text, buttons) for the real trades of a token - used by /trades and the Trades button."""
+            from app.analyzers import trade_quality
+            from app.services import intelligence as intel_service
+
+            async with self._session_factory() as session:
+                try:
+                    chain, stored = await intel_service.token_trades_raw(session, None, address)
+                except ValueError as exc:
+                    return f"ℹ️ {escape_html(str(exc))}", None
+            if not stored:
+                return "ℹ️ No smart-money or KOL wallet has traded this token yet, so there is nothing to list.", None
+            real, filtered, counts = trade_quality.split(stored, self.settings.smart_money_min_trade_usd)
+            rows = sorted(real, key=lambda t: t["traded_at"], reverse=True)
+            items = [{"side": t["side"], "usd": t.get("amount_usd"), "wallet": t["wallet"], "wallet_name": t.get("wallet_name"),
+                      "closes_position": t.get("is_open_or_close") == 1 and t["side"] == "sell"} for t in rows]
+            symbol = next((t["token_symbol"] for t in stored if t.get("token_symbol")), None)
+            return format_trades(symbol, chain, address, items, trade_quality.summarize(real, filtered, counts)), token_buttons(chain, address)
+
         @router.message(Command("trades"))
         async def trades_cmd(message: Message, command: CommandObject) -> None:
             if not await guard(message):
@@ -670,24 +704,8 @@ class TelegramHub:
             if not address:
                 await message.answer("Usage: <code>/trades &lt;token contract address&gt;</code>")
                 return
-            from app.analyzers import trade_quality
-            from app.services import intelligence as intel_service
-
-            async with self._session_factory() as session:
-                try:
-                    chain, stored = await intel_service.token_trades_raw(session, None, address)
-                except ValueError as exc:
-                    await message.answer(f"ℹ️ {escape_html(str(exc))}")
-                    return
-            if not stored:
-                await message.answer("ℹ️ No smart-money or KOL wallet has traded this token yet, so there is nothing to list.")
-                return
-            real, filtered, counts = trade_quality.split(stored, self.settings.smart_money_min_trade_usd)
-            rows = sorted(real, key=lambda t: t["traded_at"], reverse=True)
-            items = [{"side": t["side"], "usd": t.get("amount_usd"), "wallet": t["wallet"], "wallet_name": t.get("wallet_name"),
-                      "closes_position": t.get("is_open_or_close") == 1 and t["side"] == "sell"} for t in rows]
-            symbol = next((t["token_symbol"] for t in stored if t.get("token_symbol")), None)
-            await message.answer(format_trades(symbol, chain, address, items, trade_quality.summarize(real, filtered, counts)))
+            text, markup = await trades_view(address)
+            await message.answer(text, reply_markup=markup)
 
         @router.message(Command("watch"))
         async def watch(message: Message, command: CommandObject) -> None:
@@ -786,6 +804,50 @@ class TelegramHub:
                 await message.answer("🔔 Push alerts on.")
 
         self.extra_routes(router, guard, admin_guard)
+
+        busy: set[tuple[int, str]] = set()
+
+        @router.callback_query(F.data.startswith("t:"))
+        async def token_button(query: CallbackQuery) -> None:
+            """Check / Holders / Trades / chart buttons under a token message."""
+            who, msg = query.from_user, query.message
+            if msg is None or not self.is_allowed(msg.chat.id, who.username, who.id):
+                await query.answer("You are not on the access list.", show_alert=True)
+                return
+            try:
+                _, action, chain, address = (query.data or "").split(":", 3)
+            except ValueError:
+                await query.answer("Unknown button.")
+                return
+            from app.services.inspector import address_kind
+
+            if chain not in CHAINS or address_kind(address) is None or action not in {"chk", "hol", "trd", "cm", "c5m", "c15m", "c1h"}:
+                await query.answer("Unknown button.")
+                return
+            key = (msg.chat.id, query.data or "")
+            if key in busy:
+                await query.answer("Still working on that one…")
+                return
+            busy.add(key)
+            try:
+                await query.answer({"chk": "Checking…", "hol": "Loading holders…", "trd": "Loading trades…", "cm": "Pick a timeframe"}.get(action, "Loading chart…"))
+                if action == "cm":
+                    await msg.answer("📈 Which timeframe?", reply_markup=timeframe_buttons(chain, address))
+                elif action == "trd":
+                    text, markup = await trades_view(address)
+                    await msg.answer(text, reply_markup=markup)
+                elif action in ("chk", "hol"):
+                    try:
+                        report = await inspect(address, chain)
+                    except Exception as exc:
+                        await msg.answer(f"❌ Could not read that token: {escape_html(str(exc))[:200]}")
+                        return
+                    text = format_inspection(report) if action == "chk" else format_holders(report)
+                    await msg.answer(text, reply_markup=token_buttons(chain, address))
+                else:
+                    await send_chart(msg, {"chain": chain, "address": address, "symbol": None}, [action[1:]])
+            finally:
+                busy.discard(key)
 
         @router.message()
         async def anything_else(message: Message) -> None:
