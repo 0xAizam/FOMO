@@ -279,7 +279,9 @@ def test_preference_validation_and_quiet_window_maths():
         with pytest.raises(svc.BotError):
             svc.clean_prefs(bad)
     night = {"quiet_start": 23, "quiet_end": 7, "utc_offset": 3}
-    at = lambda h: datetime(2026, 1, 1, h, 0, tzinfo=UTC)
+    def at(h):
+        return datetime(2026, 1, 1, h, 0, tzinfo=UTC)
+
     assert alert_rules.in_quiet_hours(night, at(21)) and alert_rules.in_quiet_hours(night, at(2))      # 00:00 and 05:00 local
     assert not alert_rules.in_quiet_hours(night, at(6)) and not alert_rules.in_quiet_hours({}, at(2))   # 09:00 local / no prefs
     assert alert_rules.prefs_block(night, "normal", at(21), 0) == "quiet"
@@ -305,3 +307,34 @@ async def test_quiet_hours_and_hourly_cap_suppress_with_a_recorded_reason(factor
         out2 = Outbox()
         await alert_rules.dispatch(s, out2, now=NOW)
         assert out2.sent == []
+
+
+async def test_pick_alerts_announce_new_picks_and_report_their_results(factory):
+    from app.database.models import Pick
+    from app.telegram.formatter import format_picks
+
+    async with factory() as s:
+        bot, user, rule = await setup(s, "new_pick", {"min_score": 50}, cooldown_minutes=0)
+        res = await svc.add_rule(s, bot.id, "res", "pick_result", {}, cooldown_minutes=0)
+        res.created_at = NOW - timedelta(hours=2)
+        s.add(Pick(chain="sol", token_address=TOK, token_symbol="PKX", created_at=NOW - timedelta(minutes=5), score=72, entry_price=1.0, target1=1.25, target2=1.6,
+                   stop=0.82, reasons=["4 independent smart-money wallets bought"], features={}, contributions=[]))
+        s.add(Pick(chain="sol", token_address="Weak" + "9" * 38, created_at=NOW - timedelta(minutes=5), score=40, entry_price=1.0, target1=1.25, target2=1.6,
+                   stop=0.82, features={}))
+        await s.commit()
+        out = Outbox()
+        await alert_rules.dispatch(s, out, now=NOW)
+        assert len(out.sent) == 1 and "RADAR PICK" in out.sent[0][2] and "Target 1" in out.sent[0][2] and "Stop" in out.sent[0][2] and "What this means" in out.sent[0][2]
+        pick = (await s.scalars(select(Pick).where(Pick.score == 72))).one()
+        pick.status, pick.result, pick.win, pick.realised_return, pick.closed_at, pick.lesson = "closed", "stopped", False, -0.21, NOW, ["thin liquidity"]
+        await s.commit()
+        out2 = Outbox()
+        await alert_rules.dispatch(s, out2, now=NOW)
+        assert len(out2.sent) == 1 and "PICK RESULT" in out2.sent[0][2] and "stop hit" in out2.sent[0][2] and "thin liquidity" in out2.sent[0][2]
+    text = format_picks([], {"judged": 0, "model": {}})
+    assert "No open pick" in text and "No pick has been judged" in text
+    items = [{"symbol": "PKX", "chain": "sol", "score": 72.0, "entry_price": 1.0, "target1": 1.25, "target2": 1.6, "stop": 0.82, "target1_pct": 0.25,
+              "target2_pct": 0.6, "stop_pct": -0.18, "token_address": TOK, "reasons": ["why"], "current_return": 0.05}]
+    rec = {"judged": 10, "wins": 6, "win_rate": 0.6, "avg_realised_return": 0.04, "model": {"lessons": {"thin liquidity": 3}}}
+    full = format_picks(items, rec)
+    assert "6/10" in full and "Learned" in full and "+5%" in full and TOK in full

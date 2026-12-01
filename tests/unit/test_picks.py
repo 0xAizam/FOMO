@@ -1,0 +1,208 @@
+"""Radar picks: gates, scoring, candle-checked results (stop wins ties), learning from closed picks, the service and the API."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app.analyzers import picks as pk
+from app.config.settings import Settings
+from app.database.models import FeedSnapshot, Pick, SmartMoneyTrade, TraderProfile, Wallet
+from app.services import picks as svc
+from tests.unit.test_api_v1 import Env
+
+NOW = datetime.now(UTC)
+TOK = "PickTok" + "1" * 36
+
+
+def good_features(**over):
+    f = {"entry_price": 1.0, "liquidity_usd": 120_000.0, "net_usd": 5000.0, "buy_usd": 6000.0, "independent_buyers": 4, "consensus_score": 70,
+         "good_trader_buyers": 2, "risk_score": 15, "top10_holder_rate": 0.2, "bundler_rate": 0.05, "sniper_count": 2, "history_snapshots": 6,
+         "liquidity_trend_ok": True, "change_1h": 20.0}
+    return {**f, **over}
+
+
+def candle(i, o, h, lo, c, t0=1000, res=300):
+    return {"t": t0 + i * res, "o": o, "h": h, "l": lo, "c": c}
+
+
+def test_gate_names_every_reason_and_a_clean_token_passes():
+    assert pk.gate(good_features()) == []
+    reasons = pk.gate(good_features(is_honeypot=True, liquidity_usd=5000, net_usd=-1, change_1h=400, independent_buyers=1, liquidity_removal="confirmed",
+                                    risk_level="critical", blocked=True, entry_price=None, is_wash_trading=True))
+    assert len(reasons) == 10
+    assert pk.gate(good_features(liquidity_usd=None)) == ["liquidity unknown or below the minimum"]
+
+
+def test_score_uses_known_evidence_and_unknown_is_neither_bonus_nor_free_pass():
+    full = pk.score_pick(good_features())
+    assert full["score"] > 70 and full["missing"] == [] and all("points" in c for c in full["contributions"])
+    sparse = pk.score_pick(good_features(risk_score=None, top10_holder_rate=None, bundler_rate=None, sniper_count=None, history_snapshots=0,
+                                         good_trader_buyers=None))
+    assert set(sparse["missing"]) == {"risk", "holders", "history", "good_traders"} and sparse["score"] < full["score"]
+    weak = pk.score_pick(good_features(consensus_score=10, good_trader_buyers=0, liquidity_usd=21_000, change_1h=120, risk_score=60))
+    assert weak["score"] < 40
+    boosted = pk.score_pick(good_features(), {"weights": {"good_traders": 1.5}})
+    assert any(c["factor"] == "good_traders" and c["weight_multiplier"] == 1.5 for c in boosted["contributions"])
+
+
+def test_levels_use_the_model_and_riskier_tokens_get_a_tighter_stop():
+    calm = pk.plan_levels(2.0, 10)
+    risky = pk.plan_levels(2.0, 60)
+    assert calm["target1"] == pytest.approx(2.5) and calm["target2"] == pytest.approx(3.2) and calm["stop"] == pytest.approx(2 * 0.82)
+    assert risky["stop"] > calm["stop"]
+    assert pk.plan_levels(1.0, None, {"target1": 0.4, "stop": 0.1})["target1"] == pytest.approx(1.4)
+
+
+def test_evaluation_target_stop_tie_expiry_and_no_lookahead():
+    lv = pk.plan_levels(1.0, 10)                                              # t1 1.25, t2 1.6, stop 0.82
+    t0, end = 1000, 1000 + 48 * 3600
+    up = [candle(0, 1, 1.1, 0.95, 1.05), candle(1, 1.05, 1.3, 1.0, 1.2)]
+    r = pk.evaluate_pick(t0, lv, 1.0, up, t0 + 3600, 300)
+    assert r["status"] == "closed" and r["result"] == "target1" and pk.is_win(r["result"]) is True
+    tie = [candle(0, 1, 1.3, 0.8, 1.0)]                                         # touches both: the stop counts
+    assert pk.evaluate_pick(t0, lv, 1.0, tie, t0 + 3600, 300)["result"] == "stopped"
+    big = [candle(0, 1, 1.7, 0.9, 1.6)]
+    assert pk.evaluate_pick(t0, lv, 1.0, big, t0 + 3600, 300)["result"] == "target2"
+    flat = [candle(0, 1, 1.05, 0.95, 1.0)]
+    assert pk.evaluate_pick(t0, lv, 1.0, flat, t0 + 3600, 300)["status"] == "open"
+    expired = pk.evaluate_pick(t0, lv, 1.0, [candle(0, 1, 1.1, 0.95, 1.06)], end + 10, 300)
+    assert expired["result"] == "expired" and expired["expired_win"] is True
+    assert pk.evaluate_pick(t0, lv, 1.0, [candle(0, 1, 1.05, 0.95, 1.01)], end + 10, 300)["expired_win"] is False
+    early = [candle(-5, 1, 2.0, 0.1, 1.0)]                                      # opened before the entry: ignored
+    assert pk.evaluate_pick(t0, lv, 1.0, early, t0 + 3600, 300)["status"] == "open"
+    assert pk.evaluate_pick(t0, lv, 1.0, [candle(0, 1, 1.3, 1, 1.2)], t0 + 100, 300)["status"] == "open"   # candle not closed yet
+    assert pk.evaluate_pick(t0, lv, 1.0, [], end + 1, 300)["result"] == "nodata"
+
+
+def test_realised_return_and_lessons():
+    lv = pk.plan_levels(1.0, 10)
+    assert pk.realised_return("target1", 1.0, lv, None) == pytest.approx(0.25 - 0.03)
+    assert pk.realised_return("stopped", 1.0, lv, None) == pytest.approx(-0.18 - 0.03)
+    assert pk.realised_return("nodata", 1.0, lv, None) is None
+    why = pk.lesson(good_features(change_1h=90, liquidity_usd=30_000, good_trader_buyers=0), {"max_price": 1.15}, 1.0, 1.0)
+    assert {"entered after a big one-hour run-up", "stopped within two hours (fast failure)", "thin liquidity", "no good-trader wallets were involved"} <= set(why)
+    assert pk.lesson(good_features(), {"max_price": 1.0}, 1.0, 10) == ["no stored factor stands out"]
+
+
+def closed(win, strong_factor=True, score=65, gain=0.3, loss=0.05, lesson=None):
+    return {"win": win, "score": score, "max_gain": gain, "max_loss": loss, "realised": 0.2 if win else -0.2, "lesson": lesson or [],
+            "contributions": [{"factor": "good_traders", "strength": 0.9 if strong_factor else 0.1}, {"factor": "consensus", "strength": 0.7}]}
+
+
+def test_learning_waits_for_enough_picks_then_moves_weights_targets_and_threshold():
+    few = pk.learn([closed(True)] * 5, pk.DEFAULT_MODEL)
+    assert few["weights"] == {} and "defaults stay" in few["note"] and few["target1"] == 0.25
+    data = ([closed(True, True)] * 12 + [closed(False, True)] * 3 + [closed(True, False)] * 3 + [closed(False, False, lesson=["thin liquidity"])] * 12)
+    m = pk.learn(data, pk.DEFAULT_MODEL)
+    assert m["weights"]["good_traders"] > 1.2                                  # picks with strong good-trader evidence did far better
+    assert "consensus" not in m["weights"]                                     # strong in every pick: nothing to compare against
+    assert m["lessons"] == {"thin liquidity": 12} and m["version"] == 1 and m["closed"] == 30
+    assert 0.12 <= m["target1"] <= 0.6 and m["target2"] >= m["target1"] + 0.2 and 0.10 <= m["stop"] <= 0.30
+    bad = pk.learn([closed(False, score=64)] * 9 + [closed(True, score=64)], pk.DEFAULT_MODEL)
+    assert bad["min_score"] == 65.0                                            # mid-score picks win less than a third: raise the bar by 5
+    for _ in range(20):
+        bad = pk.learn([closed(False, score=64)] * 12, bad)
+    assert bad["min_score"] <= 80.0
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    environment = Env(tmp_path, monkeypatch)
+    yield environment
+    environment.close()
+
+
+def hot_row(**over):
+    row = {"chain": "sol", "address": TOK, "symbol": "PK", "price_usd": 1.0, "liquidity_usd": 120_000, "market_cap_usd": 900_000, "holders": 700,
+           "change_1h": 18, "change_5m": 2, "top10_holder_rate": 0.2, "bundler_rate": 0.04, "sniper_count": 1, "smart_money": {"buyers": 4}}
+    return {**row, **over}
+
+
+def seed_market(env, row=None):
+    objs = [FeedSnapshot(key="hot_tokens", payload=[row or hot_row()], updated_at=datetime.now(UTC)),
+            Wallet(chain="sol", address="GOODWALLET" + "1" * 30),
+            TraderProfile(chain="sol", wallet="GOODWALLET" + "1" * 30, computed_on="2026-11-30", computed_at=NOW, score=80, qualifies=True, positions=10, metrics={})]
+    for i, w in enumerate(["GOODWALLET" + "1" * 30, "W2" + "x" * 38, "W3" + "y" * 38, "W4" + "z" * 38]):
+        objs.append(SmartMoneyTrade(trade_key=f"pk{i}", chain="sol", source="smartmoney", wallet=w, side="buy", token_address=TOK, token_symbol="PK",
+                                    amount_usd=3000, price_usd=1.0, is_open_or_close=0, traded_at=NOW - timedelta(minutes=30 + i)))
+
+    async def go(session):
+        session.add_all(objs)
+        await session.commit()
+
+    env.run(go)
+
+
+def settings():
+    return Settings(_env_file=None)
+
+
+def test_generation_creates_a_pick_with_levels_evidence_and_the_good_trader_credit(env):
+    seed_market(env)
+
+    async def run(session):
+        first = await svc.generate(session, settings(), NOW)
+        second = await svc.generate(session, settings(), NOW)                 # the same token is not picked twice
+        return first, second, (await session.scalars(select(Pick))).all()
+
+    first, second, picks = env.run(run)
+    assert first["created"] == 1 and second["created"] == 0 and len(picks) == 1
+    p = picks[0]
+    assert float(p.entry_price) == 1.0 and float(p.target1) > 1.2 and float(p.stop) < 0.9 and p.status == "open" and float(p.score) >= 60
+    assert p.features["good_trader_buyers"] == 1 and any("good-trader" in r for r in p.reasons) and p.contributions
+
+
+def test_generation_refuses_stale_prices_unsafe_tokens_and_weak_consensus(env):
+    seed_market(env, hot_row(is_honeypot=True))
+
+    async def run(session):
+        return await svc.generate(session, settings(), NOW)
+
+    out = env.run(run)
+    assert out["created"] == 0 and out["blocked"] == 1
+
+    async def stale(session):
+        row = await session.get(FeedSnapshot, "hot_tokens")
+        row.payload = [hot_row()]
+        row.updated_at = NOW - timedelta(hours=2)
+        await session.commit()
+        return await svc.generate(session, settings(), NOW)
+
+    assert "older than 20 minutes" in env.run(stale)["note"]
+
+
+def test_a_stopped_pick_is_closed_with_a_lesson_and_the_model_learns(env):
+    seed_market(env)
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW)
+        pick = (await session.scalars(select(Pick))).one()
+        t0 = pick.created_at.replace(tzinfo=UTC).timestamp()
+        candles = [{"t": t0 + 300, "o": 1, "h": 1.02, "l": 0.7, "c": 0.8}]
+        closed_now = svc.apply_evaluation(pick, candles, 300, NOW + timedelta(hours=1))
+        await session.commit()
+        model = await svc.relearn(session, NOW)
+        return closed_now, pick, model, await svc.track_record(session)
+
+    done, pick, model, record = env.run(run)
+    assert done and pick.status == "closed" and pick.result == "stopped" and pick.win is False and float(pick.realised_return) < 0
+    assert pick.lesson and model["closed"] == 1 and "defaults stay" in model["note"]
+    assert record["judged"] == 1 and record["win_rate"] == 0.0 and record["by_result"]["stopped"] == 1
+
+
+def test_api_lists_picks_and_the_track_record_and_gets_one(env):
+    seed_market(env)
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW)
+
+    env.run(run)
+    client = env.client()
+    body = client.get("/api/v1/picks").json()
+    pick = body["data"][0]
+    assert "Not financial advice" in body["meta"]["note"] and pick["target1_pct"] > 0.2 and pick["stop_pct"] < 0
+    assert client.get("/api/v1/picks?status=closed").json()["data"] == []
+    assert client.get("/api/v1/picks/track-record").json()["data"]["open"] == 1
+    assert client.get(f"/api/v1/picks/{pick['id']}").json()["data"]["features"]["good_trader_buyers"] == 1
+    assert client.get("/api/v1/picks/9999").status_code == 404

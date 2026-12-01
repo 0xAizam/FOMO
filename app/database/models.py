@@ -668,3 +668,35 @@ class FeedSnapshot(Base):
 
 
 AlertEvent = Alert
+
+
+class Pick(Base):
+    """A token the radar recommends: entry, targets, stop, the evidence behind it and - once closed - what happened and what was learned."""
+
+    __tablename__ = "picks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    score: Mapped[Decimal] = mapped_column(Numeric(6, 2))
+    entry_price: Mapped[Decimal] = mapped_column(Numeric(38, 18))
+    target1: Mapped[Decimal] = mapped_column(Numeric(38, 18))
+    target2: Mapped[Decimal] = mapped_column(Numeric(38, 18))
+    stop: Mapped[Decimal] = mapped_column(Numeric(38, 18))
+    horizon_hours: Mapped[int] = mapped_column(default=48)
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open | closed
+    result: Mapped[str | None] = mapped_column(String(10))  # target1 | target2 | stopped | expired | nodata
+    win: Mapped[bool | None] = mapped_column()
+    realised_return: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    max_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    min_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    final_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evaluated_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    features: Mapped[dict | None] = mapped_column(JSON)  # every input the score used, frozen at pick time
+    contributions: Mapped[list | None] = mapped_column(JSON)
+    reasons: Mapped[list | None] = mapped_column(JSON)
+    lesson: Mapped[list | None] = mapped_column(JSON)
+    model_version: Mapped[int] = mapped_column(default=0)
+    __table_args__ = (Index("ix_picks_token", "chain", "token_address", "created_at"), Index("ix_picks_status", "status"))

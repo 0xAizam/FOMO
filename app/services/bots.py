@@ -221,6 +221,8 @@ RULE_SPECS: dict[str, dict[str, tuple[str, Any, float | None, float | None]]] = 
     "wallet_cluster_activity": {"window_minutes": ("int", 60, 5, 1440)},
     "lifecycle_change": {},
     "liquidity_removal": {},
+    "new_pick": {"min_score": ("float", 0.0, 0, 100)},
+    "pick_result": {},
 }
 RULE_KINDS = tuple(RULE_SPECS)
 BOT_SETTING_KEYS = {"networks", "alert_types", "min_score", "min_liquidity_usd", "min_volume_usd", "max_risk_score", "alerts_paused"}

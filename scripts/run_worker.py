@@ -95,6 +95,8 @@ async def run() -> None:
     last_health = 0.0
     last_traders = 0.0
     last_snapshots = 0.0
+    last_picks = 0.0
+    last_pick_eval = 0.0
     last_beat = 0.0
     loop_started = time.monotonic()
     from app.services import provider_health as _provider_health
@@ -254,6 +256,26 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("signal evaluation failed; skipping this window")
                         last_signal_eval = time.monotonic()
+                    if settings.signals_enabled and time.monotonic() - last_picks >= 600:
+                        try:
+                            from app.services import picks as _picks
+
+                            made = await _picks.generate(session, settings, client=gmgn_client)
+                            if made["created"]:
+                                LOGGER.info("Radar picks: %s new (considered %s, blocked %s)", made["created"], made["considered"], made["blocked"])
+                        except Exception:
+                            LOGGER.exception("pick generation failed; skipping this window")
+                        last_picks = time.monotonic()
+                    if settings.signals_enabled and time.monotonic() - last_pick_eval >= 300:
+                        try:
+                            from app.services import picks as _picks
+
+                            done = await _picks.evaluate_open(session, gmgn_client, settings, settings.signal_eval_budget)
+                            if done["closed"]:
+                                LOGGER.info("Radar picks: %s closed and learned from", done["closed"])
+                        except Exception:
+                            LOGGER.exception("pick evaluation failed; skipping this window")
+                        last_pick_eval = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_clusters >= 7200:
                         try:
                             from app.services import intelligence as _intel

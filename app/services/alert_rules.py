@@ -87,6 +87,8 @@ MEANING = {
     "DISTRIBUTION": "Smart wallets are selling much more than they buy: net money is flowing out.",
     "CLUSTER": "Wallets that look linked (shared funder / transfers / repeated co-buying) bought together - treat them as one buyer, not as independent agreement.",
     "LIFECYCLE": "The token moved to another stage of its life, based on the stored data.",
+    "RADAR PICK": "The radar's own recommendation: several kinds of stored evidence lined up. The targets and stop are statistical, learned from earlier picks - not a promise.",
+    "PICK RESULT": "A pick the radar published has now reached its target, its stop or the end of its time window. This is the radar checking itself.",
     "LIQUIDITY": "The liquidity of this token fell sharply from its 24h peak: someone may be pulling the pool. Check before buying or holding.",
 }
 
@@ -175,6 +177,30 @@ async def events_for(session: AsyncSession, rule: AlertRule, now: datetime) -> l
                         out.append(Event(f"cluster:{key}:{token}:{bucket}", kind, _smart_text("🕸 <b>WALLET CLUSTER ACTIVITY</b>", chain, token, symbol,
                                          [f"{len(members)} linked wallets (cluster {key[:6]}) bought within {window} min - not independent buyers"]),
                                          chain, token, ctx))
+    elif kind == "new_pick":
+        from app.database.models import Pick
+
+        for p in (await session.scalars(select(Pick).where(Pick.created_at >= since).order_by(Pick.created_at))).all():
+            if float(p.score) < float(params.get("min_score", 0)):
+                continue
+            e = float(p.entry_price)
+            lines = [f"Score <b>{float(p.score):.0f}</b>/100 · entry ≈ {e:.8g}",
+                     f"🎯 Target 1: {float(p.target1):.8g} (+{(float(p.target1) / e - 1) * 100:.0f}%) · Target 2: {float(p.target2):.8g} (+{(float(p.target2) / e - 1) * 100:.0f}%)",
+                     f"🛑 Stop: {float(p.stop):.8g} ({(float(p.stop) / e - 1) * 100:.0f}%) · valid {p.horizon_hours}h",
+                     *[escape(r) for r in (p.reasons or [])[:4]]]
+            out.append(Event(f"pick:{p.id}", kind, _smart_text("⭐ <b>RADAR PICK</b>", p.chain, p.token_address, p.token_symbol, lines),
+                             p.chain, p.token_address, await _hot_context(session, cache, p.chain, p.token_address)))
+    elif kind == "pick_result":
+        from app.database.models import Pick
+
+        label = {"target1": "✅ target 1 reached", "target2": "✅ target 2 reached", "stopped": "❌ stop hit", "expired": "⏱ time window ended"}
+        for p in (await session.scalars(select(Pick).where(Pick.closed_at >= since, Pick.status == "closed").order_by(Pick.closed_at))).all():
+            if p.result not in label:
+                continue
+            ret = f"{float(p.realised_return) * 100:+.1f}% (after 3% cost)" if p.realised_return is not None else "n/a"
+            lines = [f"{label[p.result]} · result {ret}", *([f"Lesson: {escape('; '.join(p.lesson))}"] if p.lesson else [])]
+            out.append(Event(f"pickres:{p.id}", kind, _smart_text("📋 <b>PICK RESULT</b>", p.chain, p.token_address, p.token_symbol, lines),
+                             p.chain, p.token_address, await _hot_context(session, cache, p.chain, p.token_address)))
     elif kind == "liquidity_removal":
         from app.services import token_history
 

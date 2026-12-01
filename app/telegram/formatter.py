@@ -332,6 +332,30 @@ def format_holders(report: dict[str, Any], limit: int = 15) -> str:
     return "\n".join(lines)[:4000]
 
 
+def format_picks(picks: list[dict[str, Any]], record: dict[str, Any], limit: int = 6) -> str:
+    """The radar's open picks with entry / targets / stop, plus how its past picks did."""
+    lines = ["⭐ <b>Radar picks</b> - tokens where several kinds of evidence line up"]
+    if not picks:
+        lines.append("No open pick right now: nothing passed every safety gate with a high enough score.")
+    for p in picks[:limit]:
+        cur = f" · now {p['current_return']:+.0%}" if p.get("current_return") is not None else ""
+        lines.append(f"\n<b>{escape(p.get('symbol') or short(p['token_address']))}</b> <i>{escape(p['chain'])}</i> · score <b>{p['score']:.0f}</b>{cur}\n"
+                     f"entry {p['entry_price']:.8g} · 🎯 {p['target1']:.8g} (+{p['target1_pct']:.0%}) / {p['target2']:.8g} (+{p['target2_pct']:.0%}) · "
+                     f"🛑 {p['stop']:.8g} ({p['stop_pct']:.0%})\n<code>{escape(p['token_address'])}</code>")
+        for r in p["reasons"][:3]:
+            lines.append(f"• {escape(r)}")
+    n = record.get("judged") or 0
+    if n:
+        lines.append(f"\n📈 Track record: {record['wins']}/{n} picks reached a target before the stop ({record['win_rate']:.0%}); "
+                     f"average {record['avg_realised_return']:+.1%} per pick after costs.")
+        for reason, count in list((record["model"].get("lessons") or {}).items())[:2]:
+            lines.append(f"📚 Learned: losses often had '{escape(reason)}' ({count}×)")
+    else:
+        lines.append("\n📈 No pick has been judged yet - the radar checks each one against real candles and learns from the result.")
+    lines.append("<i>Statistical, not a promise. Information only, not financial advice.</i>")
+    return "\n".join(lines)[:4000]
+
+
 def format_good_traders(rows: list[dict[str, Any]], limit: int = 8) -> str:
     """Wallets that tend to enter before pumps and exit before dumps (from the good-trader database)."""
     if not rows:

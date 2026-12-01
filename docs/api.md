@@ -162,3 +162,7 @@ curl -H "Authorization: Bearer <key>" "https://your-host/api/v1/alerts?type=GMGN
 | `PATCH /api/v1/bots/{id}/users/{username}` `prefs` | per-user quiet hours (`quiet_start`, `quiet_end`, `utc_offset`), `max_per_hour`, `quiet_allows_high` |
 
 New alert rule kind: `liquidity_removal`.
+
+| `GET /api/v1/picks`, `/picks/track-record`, `/picks/{id}` | radar picks with targets and stop, their candle-checked results and the learned model (see `picks.md`) |
+
+New alert rule kinds: `new_pick`, `pick_result`.

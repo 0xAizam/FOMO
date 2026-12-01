@@ -26,6 +26,7 @@ from app.telegram.formatter import (
     format_holders,
     format_hot_list,
     format_inspection,
+    format_picks,
     format_smart_list,
     format_trades,
     format_wallet,
@@ -52,6 +53,7 @@ HELP = (
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
     "/trades &lt;contract&gt; — the real buys and sells of a token (fake ones hidden)\n"
     "/good [chain] — wallets that enter before pumps and exit before dumps\n"
+    "/picks — the radar's recommended tokens with targets and stop, and its track record\n"
     "Under every token message: 🔍 Check · 👥 Holders · 🧾 Trades · 📈 5m / 15m / 1h chart buttons\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
     "/signals — recent watchlist dump-then-pump signals\n"
@@ -697,6 +699,21 @@ class TelegramHub:
                       "closes_position": t.get("is_open_or_close") == 1 and t["side"] == "sell"} for t in rows]
             symbol = next((t["token_symbol"] for t in stored if t.get("token_symbol")), None)
             return format_trades(symbol, chain, address, items, trade_quality.summarize(real, filtered, counts)), token_buttons(chain, address)
+
+        @router.message(Command("picks"))
+        async def picks_cmd(message: Message) -> None:
+            if not await guard(message):
+                return
+            from sqlalchemy import select
+
+            from app.database.models import Pick
+            from app.services import picks as picks_service
+
+            async with self._session_factory() as session:
+                rows = (await session.scalars(select(Pick).where(Pick.status == "open").order_by(Pick.score.desc()))).all()
+                record = await picks_service.track_record(session)
+                items = [picks_service.pick_dict(p) for p in rows]
+            await message.answer(format_picks(items, record))
 
         @router.message(Command("good"))
         async def good_cmd(message: Message, command: CommandObject) -> None:

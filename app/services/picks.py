@@ -1,0 +1,266 @@
+"""Token picks: the radar's own recommendations with targets and a stop, checked afterwards, and learned from.
+
+* ``generate``  (worker) - candidates from the hot list that smart money is buying; every kind of stored data feeds the score
+  (consensus, good-trader database, net flow, liquidity, risk flags / risk engine, holder structure, own snapshot history, momentum).
+* ``evaluate_open`` (worker) - follows each open pick with candles that opened after its entry; target, stop or expiry closes it.
+* ``relearn`` (worker) - closed picks adjust the evidence weights, targets, stop and the minimum score (see ``analyzers/picks.learn``).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.analyzers import picks as pk
+from app.config.settings import Settings
+from app.database.models import Pick
+from app.providers.gmgn import GmgnClient, GmgnProviderError
+from app.services import intelligence as intel
+from app.services import token_history, trader_db
+from app.services.charts import normalize_candles
+from app.services.safety import cache_key
+from app.services.smart_money import SECURITY_KEY, load_snapshot, save_snapshot, stock_predicate
+from app.services.wallet_intel import _aware, _dec
+
+LOGGER = logging.getLogger(__name__)
+MODEL_KEY = "pick_model"
+HOT_KEY = "hot_tokens"
+MAX_OPEN = 12
+MAX_NEW_PER_PASS = 3
+REPEAT_AFTER = timedelta(hours=24)
+MAX_PRICE_AGE = timedelta(minutes=20)
+
+
+async def get_model(session: AsyncSession) -> dict[str, Any]:
+    stored, _ = await load_snapshot(session, MODEL_KEY)
+    return {**pk.DEFAULT_MODEL, **(stored or {})}
+
+
+def _f(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def build_features(session: AsyncSession, row: dict[str, Any], consensus: dict[str, Any], good: set[str], now: datetime) -> dict[str, Any]:
+    chain, token = row["chain"], row["address"]
+    c = consensus.get("consensus") or {}
+    buyers = set(c.get("buyer_list") or [])
+    analysis = await token_history.analysis(session, chain, token, now)
+    removal = (analysis.get("liquidity_removal") or {}).get("status")
+    growth = (analysis.get("holder_growth") or {}).get("status")
+    return {
+        "chain": chain, "token_address": token, "symbol": row.get("symbol"), "entry_price": _f(row.get("price_usd")),
+        "liquidity_usd": _f(row.get("liquidity_usd")), "market_cap_usd": _f(row.get("market_cap_usd")), "holders": row.get("holders"),
+        "change_1h": _f(row.get("change_1h")), "change_5m": _f(row.get("change_5m")), "is_honeypot": bool(row.get("is_honeypot")),
+        "is_wash_trading": bool(row.get("is_wash_trading")), "top10_holder_rate": _f(row.get("top10_holder_rate")),
+        "bundler_rate": _f(row.get("bundler_rate")), "sniper_count": row.get("sniper_count"), "rug_ratio": _f(row.get("rug_ratio")),
+        "consensus_score": _f(c.get("score")), "consensus_level": c.get("level"), "independent_buyers": c.get("independent_buyers"),
+        "buy_usd": _f(c.get("buy_usd")), "sell_usd": _f(c.get("sell_usd")),
+        "net_usd": (_f(c.get("buy_usd")) or 0) - (_f(c.get("sell_usd")) or 0) if c else None,
+        "good_trader_buyers": len(buyers & good) if c else None, "good_trader_wallets": sorted(buyers & good)[:10],
+        "history_snapshots": analysis.get("snapshots"), "liquidity_removal": removal if removal in ("confirmed", "potential") else None,
+        "holder_growth": "abnormal" if growth == "potential" else growth, "liquidity_trend_ok": removal == "passed",
+        "risk_score": None, "risk_level": None,
+    }
+
+
+def _reasons(f: dict[str, Any], scored: dict[str, Any]) -> list[str]:
+    out = []
+    if f.get("independent_buyers"):
+        out.append(f"{f['independent_buyers']} independent smart-money wallets bought (consensus {f.get('consensus_level')}, score {f.get('consensus_score')})")
+    if f.get("good_trader_buyers"):
+        out.append(f"{f['good_trader_buyers']} wallet(s) from the good-trader database are in it")
+    if f.get("net_usd") is not None and f.get("buy_usd"):
+        out.append(f"smart money net +${f['net_usd']:,.0f} (bought ${f['buy_usd']:,.0f})")
+    if f.get("liquidity_usd"):
+        out.append(f"liquidity ${f['liquidity_usd']:,.0f}")
+    if f.get("change_1h") is not None:
+        out.append(f"1h change {f['change_1h']:+.0f}% - " + ("still early" if f["change_1h"] < 40 else "already moving"))
+    if f.get("risk_score") is not None:
+        out.append(f"risk score {f['risk_score']}")
+    out += [f"no data for: {name}" for name in scored["missing"]]
+    return out
+
+
+async def generate(session: AsyncSession, settings: Settings, now: datetime | None = None, client: GmgnClient | None = None) -> dict[str, Any]:
+    now = now or datetime.now(UTC)
+    stats = {"considered": 0, "created": 0, "blocked": 0, "below_score": 0}
+    rows, at = await load_snapshot(session, HOT_KEY)
+    if not rows or at is None or now - _aware(at) > MAX_PRICE_AGE:
+        return {**stats, "note": "hot-token snapshot missing or older than 20 minutes: no picks without a fresh price"}
+    model = await get_model(session)
+    open_picks = (await session.scalars(select(Pick).where(Pick.status == "open"))).all()
+    if len(open_picks) >= MAX_OPEN:
+        return {**stats, "note": f"{MAX_OPEN} picks are already open"}
+    busy = {(p.chain, p.token_address.lower()) for p in open_picks}
+    recent = {(p.chain, p.token_address.lower()) for p in (await session.scalars(select(Pick).where(Pick.created_at >= now - REPEAT_AFTER))).all()}
+    blocked, _ = await load_snapshot(session, SECURITY_KEY)
+    blocked = blocked or {}
+    hidden = await stock_predicate(session, settings)
+    good: dict[str, set[str]] = {}
+    for g in await trader_db.good_traders(session, None, qualifies_only=True):
+        good.setdefault(g["chain"], set()).add(g["wallet"])
+    ranked = []
+    for row in rows:
+        chain, token = row.get("chain"), str(row.get("address") or "")
+        if not chain or not token or (chain, token.lower()) in busy | recent or hidden(chain, row.get("symbol"), token):
+            continue
+        if ((row.get("smart_money") or {}).get("buyers") or 0) < 2:
+            continue
+        stats["considered"] += 1
+        consensus = await intel.token_consensus(session, chain, token, 24, now)
+        f = await build_features(session, row, consensus, good.get(chain, set()), now)
+        f["blocked"] = (blocked.get(cache_key(chain, token)) or {}).get("status") == "blocked"
+        if pk.gate(f):
+            stats["blocked"] += 1
+            continue
+        ranked.append((pk.score_pick(f, model)["score"], f))
+    ranked.sort(key=lambda x: -x[0])
+    for _, f in ranked[:8]:                                          # only the shortlist costs live requests
+        if stats["created"] >= MAX_NEW_PER_PASS or len(open_picks) + stats["created"] >= MAX_OPEN:
+            break
+        if client is not None:
+            try:
+                from app.services.inspector import inspect_token
+
+                report = await inspect_token(client, settings, f["token_address"], f["chain"])
+                engine = await intel.token_risk_engine(session, report, now)
+                f["risk_score"], f["risk_level"] = engine["overall"], engine["level"]
+            except Exception as exc:
+                LOGGER.debug("pick risk check unavailable: %s", exc)
+        if pk.gate(f):
+            stats["blocked"] += 1
+            continue
+        scored = pk.score_pick(f, model)
+        if scored["score"] < float(model["min_score"]):
+            stats["below_score"] += 1
+            continue
+        levels = pk.plan_levels(f["entry_price"], f.get("risk_score"), model)
+        session.add(Pick(
+            chain=f["chain"], token_address=f["token_address"], token_symbol=f.get("symbol"), created_at=now, score=_dec(scored["score"]),
+            entry_price=_dec(f["entry_price"]), target1=_dec(levels["target1"]), target2=_dec(levels["target2"]), stop=_dec(levels["stop"]),
+            horizon_hours=pk.HORIZON_HOURS, features=f, contributions=scored["contributions"], reasons=_reasons(f, scored),
+            model_version=int(model.get("version", 0))))
+        stats["created"] += 1
+    await session.commit()
+    return stats
+
+
+def _plan(first: datetime, now: datetime, horizon_hours: float) -> tuple[str, int, int]:
+    end = min(now.timestamp(), first.timestamp() + horizon_hours * 3600)
+    span = end - first.timestamp()
+    name, seconds = ("5m", 300) if span <= 6 * 3600 else ("15m", 900)
+    return name, seconds, int(end)
+
+
+async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Settings, budget: int, now: datetime | None = None) -> dict[str, int]:
+    """Check open picks against candles; closes the ones whose target, stop or horizon was reached and writes a lesson for each loss."""
+    now = now or datetime.now(UTC)
+    picks = (await session.scalars(select(Pick).where(Pick.status == "open").order_by(Pick.created_at))).all()
+    by_token: dict[tuple[str, str], list[Pick]] = defaultdict(list)
+    for p in picks:
+        if _aware(p.created_at) + timedelta(minutes=10) <= now:
+            by_token[(p.chain, p.token_address)].append(p)
+    requests = closed = 0
+    for (chain, token), group in by_token.items():
+        if requests >= budget:
+            break
+        if chain not in settings.gmgn_chain_list:
+            continue
+        first = min(_aware(p.created_at) for p in group)
+        name, seconds, until = _plan(first, now, max(p.horizon_hours for p in group))
+        requests += 1
+        try:
+            candles = normalize_candles(await client.market_kline(chain, token, name, since=int(first.timestamp()), until=until))
+        except GmgnProviderError as exc:
+            if "rate limit" in str(exc).lower() or "queue is full" in str(exc).lower():
+                break
+            continue
+        for p in group:
+            if apply_evaluation(p, candles, seconds, now):
+                closed += 1
+    await session.commit()
+    if closed:
+        await relearn(session, now)
+    return {"requests": requests, "closed": closed}
+
+
+def apply_evaluation(p: Pick, candles: list[dict[str, float]], resolution: int, now: datetime) -> bool:
+    entry = float(p.entry_price)
+    levels = {"target1": float(p.target1), "target2": float(p.target2), "stop": float(p.stop)}
+    created = _aware(p.created_at)
+    out = pk.evaluate_pick(created.timestamp(), levels, entry, candles, now.timestamp(), resolution, p.horizon_hours)
+    for key in ("max_price", "min_price", "final_price"):
+        if out[key] is not None:
+            setattr(p, key, _dec(out[key]))
+    if out["status"] != "closed":
+        return False
+    p.status, p.result = "closed", out["result"]
+    p.closed_at = datetime.fromtimestamp(out["hit_at"], UTC) if out.get("hit_at") else now
+    p.win = pk.is_win(out["result"], out.get("expired_win"))
+    r = pk.realised_return(out["result"], entry, levels, out["final_price"])
+    p.realised_return = _dec(r) if r is not None else None
+    if p.win is False:
+        hours = (_aware(p.closed_at) - created).total_seconds() / 3600
+        p.lesson = pk.lesson(p.features or {}, out, entry, hours)
+    return True
+
+
+async def relearn(session: AsyncSession, now: datetime | None = None) -> dict[str, Any]:
+    closed = (await session.scalars(select(Pick).where(Pick.status == "closed").order_by(Pick.created_at.desc()).limit(500))).all()
+    items = []
+    for p in closed:
+        entry = float(p.entry_price)
+        items.append({"win": p.win, "contributions": p.contributions or [], "score": float(p.score), "lesson": p.lesson or [],
+                      "max_gain": (float(p.max_price) / entry - 1) if p.max_price else None,
+                      "max_loss": (1 - float(p.min_price) / entry) if p.min_price else None,
+                      "realised": float(p.realised_return) if p.realised_return is not None else None})
+    model = pk.learn(items, await get_model(session))
+    model["learned_at"] = (now or datetime.now(UTC)).isoformat()
+    await save_snapshot(session, MODEL_KEY, model)
+    return model
+
+
+def pick_dict(p: Pick, price: float | None = None) -> dict[str, Any]:
+    def f(v):
+        return float(v) if v is not None else None
+
+    entry = float(p.entry_price)
+    out = {"id": p.id, "chain": p.chain, "token_address": p.token_address, "symbol": p.token_symbol, "created_at": _aware(p.created_at),
+           "score": f(p.score), "entry_price": entry, "target1": f(p.target1), "target2": f(p.target2), "stop": f(p.stop),
+           "target1_pct": round(float(p.target1) / entry - 1, 4), "target2_pct": round(float(p.target2) / entry - 1, 4), "stop_pct": round(float(p.stop) / entry - 1, 4),
+           "horizon_hours": p.horizon_hours, "status": p.status, "result": p.result, "win": p.win, "realised_return": f(p.realised_return),
+           "max_price": f(p.max_price), "min_price": f(p.min_price), "closed_at": _aware(p.closed_at), "reasons": p.reasons or [],
+           "contributions": p.contributions or [], "lesson": p.lesson or [], "model_version": p.model_version,
+           "good_trader_wallets": (p.features or {}).get("good_trader_wallets", []), "risk_score": (p.features or {}).get("risk_score")}
+    if price:
+        out["current_price"], out["current_return"] = price, round(price / entry - 1, 4)
+    return out
+
+
+async def track_record(session: AsyncSession) -> dict[str, Any]:
+    rows = (await session.scalars(select(Pick))).all()
+    judged = [p for p in rows if p.win is not None]
+    wins = sum(1 for p in judged if p.win)
+    rets = [float(p.realised_return) for p in judged if p.realised_return is not None]
+    buckets: dict[str, list[bool]] = defaultdict(list)
+    for p in judged:
+        s = float(p.score)
+        buckets["80+" if s >= 80 else "70-80" if s >= 70 else "60-70" if s >= 60 else "<60"].append(bool(p.win))
+    model = await get_model(session)
+    n = len(judged)
+    return {
+        "picks_total": len(rows), "open": sum(1 for p in rows if p.status == "open"), "judged": n, "wins": wins,
+        "win_rate": round(wins / n, 4) if n else None, "avg_realised_return": round(sum(rets) / len(rets), 4) if rets else None,
+        "total_return_one_unit_each": round(sum(rets), 4) if rets else None, "by_result": {r: sum(1 for p in rows if p.result == r) for r in ("target2", "target1", "stopped", "expired", "nodata")},
+        "by_score": {k: {"n": len(v), "win_rate": round(sum(v) / len(v), 3)} for k, v in sorted(buckets.items())},
+        "model": {k: model.get(k) for k in ("version", "min_score", "target1", "target2", "stop", "weights", "lessons", "note", "learned_at")},
+        "note": ("Small samples say little." if n < 30 else "") + " Returns assume exits exactly at target/stop with a 3% round-trip cost; real slippage on thin tokens is worse. Not financial advice.",
+    }

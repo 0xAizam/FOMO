@@ -10,6 +10,7 @@ from app.api.v1.bots import router as bots_router
 from app.api.v1.discovery import router as discovery_router
 from app.api.v1.intelligence import router as intelligence_router
 from app.api.v1.monitoring import router as monitoring_router
+from app.api.v1.picks import router as picks_router
 from app.api.v1.routes import router as core_router
 from app.api.v1.signals import router as signals_router
 from app.api.v1.traders import router as traders_router
@@ -25,6 +26,7 @@ router.include_router(intelligence_router)
 router.include_router(signals_router)
 router.include_router(discovery_router)
 router.include_router(analysis_router)
+router.include_router(picks_router)
 router.include_router(monitoring_router)
 router.include_router(bots_router)
 router.include_router(ai_router)

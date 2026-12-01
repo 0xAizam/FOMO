@@ -1,0 +1,241 @@
+"""Token picks: score a candidate from every kind of stored data, plan target / stop, check the result, learn from it (pure functions).
+
+Nothing here predicts the future. A pick is "the evidence lines up better than usual"; its targets and stop come from how
+earlier picks actually moved, and every closed pick adjusts how much each kind of evidence is trusted.
+
+Result of a pick (decided from candles that opened after the entry, a candle that touches both target and stop counts as the stop):
+  ``target2`` / ``target1``  - price reached the target before the stop      -> win
+  ``stopped``                - price reached the stop first                  -> loss
+  ``expired``                - neither within the horizon: win if above entry by the cost, else loss
+  ``nodata``                 - no usable candles                              -> not counted either way
+"""
+
+from __future__ import annotations
+
+import statistics
+from typing import Any
+
+HORIZON_HOURS = 48
+COST = 0.03                                  # round-trip cost assumed when judging an expired pick
+DEFAULT_MODEL: dict[str, Any] = {
+    "version": 0, "min_score": 60.0, "target1": 0.25, "target2": 0.60, "stop": 0.18, "weights": {}, "closed": 0, "lessons": {},
+}
+# Base weight of every kind of evidence (points). A learned multiplier (0.5-1.5) scales each one.
+BASE = {
+    "consensus": 22,        # independent smart-money wallets agree (score of the consensus engine)
+    "good_traders": 18,     # wallets from the good-trader database (enter before pumps, exit before dumps) are buying
+    "net_buying": 10,       # smart money bought more than it sold
+    "liquidity": 10,        # enough liquidity to enter and exit
+    "risk": 12,             # low risk score / clean security flags
+    "holders": 8,           # healthy holder structure (distribution, few snipers/bundlers)
+    "history": 8,           # liquidity stable and holders growing in our own snapshots
+    "momentum": 12,         # not already vertical: the move is early
+}
+HARD_MIN_LIQUIDITY = 20_000.0
+MAX_ONE_HOUR_CHANGE = 150.0                  # % - after this the move is already over for a latecomer
+
+
+def gate(f: dict[str, Any]) -> list[str]:
+    """Reasons this token must never be picked, whatever its score."""
+    out = []
+    if f.get("is_honeypot"):
+        out.append("honeypot flag")
+    if f.get("is_wash_trading"):
+        out.append("wash trading flag")
+    if f.get("blocked"):
+        out.append("blocked by the safety gate")
+    if f.get("risk_level") == "critical":
+        out.append("risk engine: critical")
+    if f.get("liquidity_removal") in ("confirmed", "potential"):
+        out.append(f"liquidity removal ({f['liquidity_removal']})")
+    if f.get("liquidity_usd") is None or f["liquidity_usd"] < HARD_MIN_LIQUIDITY:
+        out.append("liquidity unknown or below the minimum")
+    if f.get("entry_price") is None:
+        out.append("no entry price")
+    if (f.get("net_usd") or 0) < 0:
+        out.append("smart money is net selling")
+    if (f.get("change_1h") or 0) > MAX_ONE_HOUR_CHANGE:
+        out.append("already up too much in the last hour")
+    if (f.get("independent_buyers") or 0) < 2:
+        out.append("fewer than 2 independent smart-money buyers")
+    return out
+
+
+def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    return max(lo, min(hi, x))
+
+
+def factor_values(f: dict[str, Any]) -> dict[str, float | None]:
+    """0..1 strength of each kind of evidence; ``None`` = unknown (contributes nothing and is listed as missing)."""
+    v: dict[str, float | None] = {}
+    v["consensus"] = _clamp((f.get("consensus_score") or 0) / 80) if f.get("consensus_score") is not None else None
+    n = f.get("good_trader_buyers")
+    v["good_traders"] = None if n is None else _clamp(n / 3)
+    net, buy = f.get("net_usd"), f.get("buy_usd")
+    v["net_buying"] = None if net is None or not buy else _clamp(net / buy)
+    liq = f.get("liquidity_usd")
+    v["liquidity"] = None if liq is None else _clamp((liq - HARD_MIN_LIQUIDITY) / 180_000)
+    if f.get("risk_score") is not None:
+        v["risk"] = _clamp(1 - float(f["risk_score"]) / 70)
+    else:
+        v["risk"] = None
+    parts = []
+    if f.get("top10_holder_rate") is not None:
+        parts.append(_clamp(1 - (float(f["top10_holder_rate"]) - 0.15) / 0.5))
+    if f.get("bundler_rate") is not None:
+        parts.append(_clamp(1 - float(f["bundler_rate"]) / 0.3))
+    if f.get("sniper_count") is not None:
+        parts.append(_clamp(1 - float(f["sniper_count"]) / 15))
+    v["holders"] = sum(parts) / len(parts) if parts else None
+    hist = f.get("history_snapshots") or 0
+    v["history"] = None if hist < 3 else (0.0 if f.get("holder_growth") == "abnormal" else 1.0 if f.get("liquidity_trend_ok") else 0.4)
+    ch = f.get("change_1h")
+    v["momentum"] = None if ch is None else _clamp(1 - max(0.0, ch - 30) / 120) if ch >= -10 else 0.2
+    return v
+
+
+def score_pick(f: dict[str, Any], model: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Score 0-100 from the evidence that is known, rescaled so unknown evidence is neither a bonus nor a free pass."""
+    model = {**DEFAULT_MODEL, **(model or {})}
+    mult = model.get("weights") or {}
+    values = factor_values(f)
+    contributions, got, possible, missing = [], 0.0, 0.0, []
+    for name, base in BASE.items():
+        w = base * float(mult.get(name, 1.0))
+        val = values[name]
+        if val is None:
+            missing.append(name)
+            continue
+        got += w * val
+        possible += w
+        contributions.append({"factor": name, "strength": round(val, 3), "points": round(w * val, 1), "max_points": round(w, 1), "weight_multiplier": round(float(mult.get(name, 1.0)), 2)})
+    known_share = possible / sum(BASE[n] * float(mult.get(n, 1.0)) for n in BASE)
+    raw = got / possible * 100 if possible else 0.0
+    score = raw * (0.5 + 0.5 * known_share)                      # a pick resting on little evidence is discounted
+    return {"score": round(score, 1), "known_share": round(known_share, 2), "contributions": contributions, "missing": missing}
+
+
+def plan_levels(entry: float, risk_score: float | None, model: dict[str, Any] | None = None) -> dict[str, float]:
+    """Target 1, target 2 and stop prices from the (learned) percentages; riskier tokens get a tighter stop."""
+    model = {**DEFAULT_MODEL, **(model or {})}
+    stop = float(model["stop"]) * (0.8 if risk_score is not None and risk_score >= 45 else 1.0)
+    return {"target1": entry * (1 + float(model["target1"])), "target2": entry * (1 + float(model["target2"])), "stop": entry * (1 - stop)}
+
+
+def evaluate_pick(entry_ts: float, levels: dict[str, float], entry: float, candles: list[dict[str, float]], now: float, resolution: int,
+                  horizon_hours: float = HORIZON_HOURS) -> dict[str, Any]:
+    """Walk the candles that opened after the entry and closed before ``now``; first level touched decides. No look-ahead."""
+    end = entry_ts + horizon_hours * 3600
+    usable = sorted((c for c in candles if c["t"] >= entry_ts and c["t"] + resolution <= now and c["t"] < end), key=lambda c: c["t"])
+    out: dict[str, Any] = {"status": "open", "result": None, "max_price": None, "min_price": None, "final_price": None, "hit_at": None, "candles": len(usable)}
+    if not usable:
+        if now >= end:
+            out.update(status="closed", result="nodata")
+        return out
+    out["max_price"], out["min_price"], out["final_price"] = max(c["h"] for c in usable), min(c["l"] for c in usable), usable[-1]["c"]
+    for c in usable:
+        if c["l"] <= levels["stop"]:                           # the stop wins a tie inside one candle
+            out.update(status="closed", result="stopped", hit_at=c["t"])
+            out["max_price"], out["min_price"] = max(x["h"] for x in usable if x["t"] <= c["t"]), min(x["l"] for x in usable if x["t"] <= c["t"])
+            return out
+        if c["h"] >= levels["target2"]:
+            out.update(status="closed", result="target2", hit_at=c["t"])
+            return out
+        if c["h"] >= levels["target1"]:
+            out.update(status="closed", result="target1", hit_at=c["t"])
+            return out
+    if now >= end:
+        final = out["final_price"]
+        out.update(status="closed", result="expired" if final is not None else "nodata")
+        out["expired_win"] = bool(final and final / entry - 1 > COST)
+    return out
+
+
+def is_win(result: str | None, expired_win: bool | None = None) -> bool | None:
+    if result in ("target1", "target2"):
+        return True
+    if result == "stopped":
+        return False
+    if result == "expired":
+        return bool(expired_win)
+    return None
+
+
+def realised_return(result: str | None, entry: float, levels: dict[str, float], final_price: float | None) -> float | None:
+    """What a trader following the plan exactly would have made (exit at the level that was hit, cost included)."""
+    if result in ("target1", "target2"):
+        r = levels[result] / entry - 1
+    elif result == "stopped":
+        r = levels["stop"] / entry - 1
+    elif result == "expired" and final_price:
+        r = final_price / entry - 1
+    else:
+        return None
+    return round(r - COST, 4)
+
+
+def lesson(f: dict[str, Any], outcome: dict[str, Any], entry: float, hours_to_hit: float | None) -> list[str]:
+    """Why a losing pick probably failed - rule-based and only from numbers we stored; never a guess about intent."""
+    reasons = []
+    if (f.get("change_1h") or 0) > 60:
+        reasons.append("entered after a big one-hour run-up")
+    if hours_to_hit is not None and hours_to_hit < 2:
+        reasons.append("stopped within two hours (fast failure)")
+    if (f.get("liquidity_usd") or 0) < 50_000:
+        reasons.append("thin liquidity")
+    if (f.get("good_trader_buyers") or 0) == 0:
+        reasons.append("no good-trader wallets were involved")
+    if (f.get("independent_buyers") or 0) <= 2:
+        reasons.append("only two independent buyers")
+    if f.get("risk_score") is not None and f["risk_score"] >= 40:
+        reasons.append("elevated risk score")
+    if outcome.get("max_price") and outcome["max_price"] / entry - 1 >= 0.12:
+        reasons.append("it did rise 12%+ first: the target may be too far")
+    return reasons or ["no stored factor stands out"]
+
+
+def learn(closed: list[dict[str, Any]], model: dict[str, Any]) -> dict[str, Any]:
+    """New model from closed picks: ``closed`` items carry ``win`` (bool), ``contributions`` (as stored), ``score``, ``max_gain``, ``max_loss``.
+
+    * a factor's multiplier moves toward how much better picks with a strong reading of it did than the rest (needs >= 10 of each side,
+      smoothed toward the overall win rate, limited to 0.5-1.5);
+    * target 1 = the 40th percentile of the best gain picks reached, stop = the 75th percentile of the dip picks that later hit target (needs >= 15);
+    * min_score rises by 5 (max 80) when picks scoring 60-70 win less than a third of the time (needs >= 10 of them), and falls back otherwise."""
+    model = {**DEFAULT_MODEL, **model}
+    judged = [c for c in closed if c.get("win") is not None]
+    out = {**model, "closed": len(judged), "version": int(model.get("version", 0)) + 1}
+    if len(judged) < 10:
+        out["note"] = "fewer than 10 judged picks: the defaults stay in force"
+        return out
+    overall = sum(c["win"] for c in judged) / len(judged)
+    weights: dict[str, float] = {}
+    for name in BASE:
+        strong = [c for c in judged if any(x["factor"] == name and x["strength"] >= 0.6 for x in c.get("contributions", []))]
+        weak = [c for c in judged if c not in strong]
+        if len(strong) < 10 or len(weak) < 10:
+            continue
+        wr_strong = (sum(c["win"] for c in strong) + 5 * overall) / (len(strong) + 5)
+        wr_weak = (sum(c["win"] for c in weak) + 5 * overall) / (len(weak) + 5)
+        weights[name] = round(_clamp(1 + (wr_strong - wr_weak) * 1.5, 0.5, 1.5), 2)
+    out["weights"] = weights
+    if len(judged) >= 15:
+        gains = sorted(c["max_gain"] for c in judged if c.get("max_gain") is not None)
+        if len(gains) >= 15:
+            out["target1"] = round(_clamp(gains[int(len(gains) * 0.4)], 0.12, 0.6), 3)
+            out["target2"] = round(max(out["target1"] * 2, out["target1"] + 0.2), 3)
+        dips = sorted(c["max_loss"] for c in judged if c["win"] and c.get("max_loss") is not None)
+        if len(dips) >= 8:
+            out["stop"] = round(_clamp(dips[int(len(dips) * 0.75)] + 0.03, 0.10, 0.30), 3)
+    mid = [c for c in judged if 60 <= c.get("score", 0) < 70]
+    if len(mid) >= 10:
+        wr = sum(c["win"] for c in mid) / len(mid)
+        out["min_score"] = min(80.0, float(model["min_score"]) + 5) if wr < 1 / 3 else max(55.0, float(model["min_score"]) - 5) if wr > 0.55 else float(model["min_score"])
+    tally: dict[str, int] = {}
+    for c in judged:
+        if not c["win"]:
+            for reason in c.get("lesson", []):
+                tally[reason] = tally.get(reason, 0) + 1
+    out["lessons"] = dict(sorted(tally.items(), key=lambda kv: -kv[1])[:8])
+    out["overall_win_rate"] = round(overall, 3)
+    out["median_realised_return"] = round(statistics.median([c["realised"] for c in judged if c.get("realised") is not None] or [0]), 4)
+    return out
