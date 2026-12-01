@@ -146,7 +146,8 @@ def test_stored_token_page_lists_what_is_missing_instead_of_inventing_it(env):
     assert page["live"] is False and page["info"] is None and page["watchlisted"] is True
     assert page["smart_money"]["consensus"]["independent_buyers"] == 3 and page["smart_money"]["stored_trades"] == 3
     assert len(page["signals"]) == 1 and page["lifecycle"]["stage"] != "" and "history" in page["lifecycle"]
-    assert {"liquidity history", "volume history", "holder growth"} <= set(page["missing"])
+    missing = " | ".join(page["missing"])
+    assert "liquidity / holder history" in missing and "volume history" in missing
     assert any("live=true" in m for m in page["missing"])
     assert env.client().get("/api/v1/tokens/" + "Nope" * 9 + "/intelligence").json()["error"]["code"] == "not_found"
 

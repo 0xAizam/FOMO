@@ -15,6 +15,7 @@ from typing import Any
 
 SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, None: 0}
 SRC_SEC, SRC_HOLD, SRC_INFO, SRC_SMART = "gmgn token security", "gmgn token holders (top 100)", "gmgn token info", "stored smart-money trades"
+SRC_HISTORY = "token snapshots recorded by the worker"
 
 
 def _num(value: Any) -> float | None:
@@ -47,7 +48,7 @@ def check(risk_type: str, status: str, severity: str | None, confidence: str, ev
             "confidence": confidence, "evidence": evidence, "source": source, "detected_at": at}
 
 
-def build_checks(report: dict[str, Any], smart: dict[str, Any] | None, now: datetime) -> list[dict[str, Any]]:
+def build_checks(report: dict[str, Any], smart: dict[str, Any] | None, now: datetime, history: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     sec = report.get("security") or {}
     chain = report.get("chain")
     stats = report.get("stats") or {}
@@ -89,7 +90,11 @@ def build_checks(report: dict[str, Any], smart: dict[str, Any] | None, now: date
         add("low_liquidity", "potential", "medium", "high", f"liquidity ${liq:,.0f}", SRC_INFO)
     else:
         add("low_liquidity", "passed", None, "high", f"liquidity ${liq:,.0f}", SRC_INFO)
-    add("liquidity_removal", "unknown", None, "low", "liquidity history is not stored yet, so a removal cannot be detected", "none")
+    lr = (history or {}).get("liquidity_removal")
+    if lr and lr["status"] != "unknown":
+        add("liquidity_removal", lr["status"], lr.get("severity"), "high" if lr["status"] == "confirmed" else "medium", lr["evidence"], SRC_HISTORY)
+    else:
+        add("liquidity_removal", "unknown", None, "low", (lr or {}).get("evidence") or "no liquidity history stored for this token yet", SRC_HISTORY)
 
     # --- wash trading / suspicious volume
     wash_flag = sec.get("is_wash_trading")
@@ -203,7 +208,11 @@ def build_checks(report: dict[str, Any], smart: dict[str, Any] | None, now: date
         add("suspicious_transfers", "potential", "medium", "medium", f"{received:.0%} of supply was received by transfer", SRC_HOLD)
     else:
         add("suspicious_transfers", "passed", None, "medium", f"{received:.0%} of supply received by transfer", SRC_HOLD)
-    add("abnormal_holder_growth", "unknown", None, "low", "holder-count history is not stored yet", "none")
+    hg = (history or {}).get("holder_growth")
+    if hg and hg["status"] != "unknown":
+        add("abnormal_holder_growth", hg["status"], hg.get("severity"), "medium", hg["evidence"], SRC_HISTORY)
+    else:
+        add("abnormal_holder_growth", "unknown", None, "low", (hg or {}).get("evidence") or "no holder-count history stored for this token yet", SRC_HISTORY)
     if not smart or not (smart.get("buyers") or smart.get("sellers")):
         add("coordinated_selling", "unknown", None, "low", "no stored smart-money trades for this token", SRC_SMART)
     elif smart.get("exits", 0) >= 2 or (smart.get("sellers", 0) >= 3 and not smart.get("buyers")):

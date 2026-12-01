@@ -63,3 +63,7 @@ revision upgrade normally.
 Smart-money trades are kept **forever** by default (`SMART_MONEY_RETENTION_HOURS=0`) so history survives changes in
 external APIs. Set a positive number of hours to prune older rows. Measured on this project: about 10-12 thousand
 trades/day (roughly 3 MB/day) with four GMGN chains.
+
+## Migration 0017
+
+Adds `trader_positions`, `trader_profiles`, `token_snapshots` and `bot_users.prefs` (see `trader_database.md`).

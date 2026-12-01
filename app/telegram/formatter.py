@@ -332,6 +332,22 @@ def format_holders(report: dict[str, Any], limit: int = 15) -> str:
     return "\n".join(lines)[:4000]
 
 
+def format_good_traders(rows: list[dict[str, Any]], limit: int = 8) -> str:
+    """Wallets that tend to enter before pumps and exit before dumps (from the good-trader database)."""
+    if not rows:
+        return ("🏆 <b>Good traders</b>\nNo wallet qualifies yet. A wallet needs 8 closed positions, 5 judged entries, 3 judged exits, a positive PnL "
+                "and a score of at least 55 - the database fills as wallets are synced.")
+    lines = ["🏆 <b>Good traders</b> - they entered before pumps and exited before dumps"]
+    for i, r in enumerate(rows[:limit], 1):
+        m = r["metrics"]
+        pump = f"{m['pre_pump_rate']:.0%} of {m['entries_judged']}" if m.get("pre_pump_rate") is not None else "n/a"
+        dump = f"{m['pre_dump_rate']:.0%} of {m['exits_judged']}" if m.get("pre_dump_rate") is not None else "n/a"
+        lines.append(f"{i}. <code>{escape(r.get('name') or short(r['wallet']))}</code> <i>{escape(r['chain'])}</i> · score <b>{r['score']:.0f}</b> · "
+                     f"{r['positions']} trades · win {m['win_rate']:.0%} · pumps caught {pump} · dumps avoided {dump}")
+    lines.append("<i>Based on stored trades and observed prices; a record is not a promise. Open a wallet with /wallet &lt;address&gt;.</i>")
+    return "\n".join(lines)[:4000]
+
+
 REASON_TEXT = {
     "wash_trader": "wash-trader wallets", "round_trip": "same-wallet buy+sell within 2 min", "price_outlier": "price outliers",
     "missing_data": "empty rows", "duplicate": "duplicates", "dust": "too small",

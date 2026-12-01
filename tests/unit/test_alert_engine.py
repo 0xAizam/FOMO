@@ -267,3 +267,41 @@ async def test_events_without_a_matching_hot_snapshot_fail_a_liquidity_threshold
         s.add(FeedSnapshot(key="hot_tokens", payload=[{"chain": "sol", "address": TOK, "liquidity_usd": 80_000, "volume_usd": 1, "heat": 50}]))
         await s.commit()
         assert (await alert_rules.dispatch(s, Outbox(), now=NOW + timedelta(minutes=1)))["sent"] == 1     # known and enough
+
+
+# ---------------------------------------------------------------- per-user notification preferences
+
+def test_preference_validation_and_quiet_window_maths():
+    assert svc.clean_prefs({"quiet_start": 23, "quiet_end": 7, "utc_offset": 3.5, "max_per_hour": 5}) == {
+        "quiet_start": 23, "quiet_end": 7, "utc_offset": 3.5, "max_per_hour": 5}
+    for bad in ({"quiet_start": 23}, {"quiet_start": 5, "quiet_end": 5}, {"quiet_start": 25, "quiet_end": 1}, {"max_per_hour": 0},
+                {"utc_offset": 20}, {"colour": "red"}):
+        with pytest.raises(svc.BotError):
+            svc.clean_prefs(bad)
+    night = {"quiet_start": 23, "quiet_end": 7, "utc_offset": 3}
+    at = lambda h: datetime(2026, 1, 1, h, 0, tzinfo=UTC)
+    assert alert_rules.in_quiet_hours(night, at(21)) and alert_rules.in_quiet_hours(night, at(2))      # 00:00 and 05:00 local
+    assert not alert_rules.in_quiet_hours(night, at(6)) and not alert_rules.in_quiet_hours({}, at(2))   # 09:00 local / no prefs
+    assert alert_rules.prefs_block(night, "normal", at(21), 0) == "quiet"
+    assert alert_rules.prefs_block(night, "high", at(21), 0) is None                                   # high priority may break quiet hours
+    assert alert_rules.prefs_block({**night, "quiet_allows_high": False}, "high", at(21), 0) == "quiet"
+    assert alert_rules.prefs_block({"max_per_hour": 2}, "high", at(12), 2) == "cap"                    # the cap always holds
+
+
+async def test_quiet_hours_and_hourly_cap_suppress_with_a_recorded_reason(factory):
+    async with factory() as s:
+        bot, user, rule = await setup(s, "smart_money_buy", {"min_usd": 100}, cooldown_minutes=0)
+        user.prefs = {"max_per_hour": 1}
+        s.add_all([trade(1, "W1"), trade(2, "W2", token="OtherTok" + "2" * 34)])
+        await s.commit()
+        out = Outbox()
+        stats = await alert_rules.dispatch(s, out, now=NOW)
+        assert len(out.sent) == 1 and stats["suppressed"] == 1
+        row = (await s.scalars(select(AlertDelivery).where(AlertDelivery.status == "suppressed"))).one()
+        assert "preference: cap" in row.last_error
+        user.prefs = {"quiet_start": 0, "quiet_end": 23, "utc_offset": -NOW.hour}                       # local hour is always 0 -> always quiet
+        s.add(trade(3, "W3", token="ThirdTok" + "3" * 34))
+        await s.commit()
+        out2 = Outbox()
+        await alert_rules.dispatch(s, out2, now=NOW)
+        assert out2.sent == []

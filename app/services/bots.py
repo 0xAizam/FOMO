@@ -109,7 +109,7 @@ def user_dict(user: BotUser, now: datetime | None = None) -> dict[str, Any]:
     expires = _aware(user.expires_at)
     return {"id": user.id, "bot_id": user.bot_id, "username": user.username, "telegram_user_id": user.telegram_user_id,
             "level": user.level, "expires_at": expires, "expired": bool(expires and expires <= now),
-            "registered": user.chat_id is not None, "muted": bool(user.muted), "last_seen_at": _aware(user.last_seen_at)}
+            "registered": user.chat_id is not None, "muted": bool(user.muted), "prefs": user.prefs or {}, "last_seen_at": _aware(user.last_seen_at)}
 
 
 def is_active(user: BotUser, now: datetime | None = None) -> bool:
@@ -140,8 +140,38 @@ async def add_user(session: AsyncSession, bot_id: int, username: str, level: str
     return user
 
 
+PREF_KEYS = {"quiet_start", "quiet_end", "utc_offset", "max_per_hour", "quiet_allows_high"}
+
+
+def clean_prefs(prefs: dict[str, Any]) -> dict[str, Any]:
+    """Validate per-user notification preferences (quiet hours in the user's own clock, hourly cap)."""
+    unknown = set(prefs) - PREF_KEYS
+    if unknown:
+        raise BotError("unknown preference: " + ", ".join(sorted(unknown)))
+    out: dict[str, Any] = {}
+    for key in ("quiet_start", "quiet_end"):
+        if prefs.get(key) is not None:
+            if not isinstance(prefs[key], int) or isinstance(prefs[key], bool) or not 0 <= prefs[key] <= 23:
+                raise BotError(f"{key} must be an hour 0-23")
+            out[key] = prefs[key]
+    if (("quiet_start" in out) != ("quiet_end" in out)) or (out.get("quiet_start") is not None and out["quiet_start"] == out["quiet_end"]):
+        raise BotError("set both quiet_start and quiet_end (different hours)")
+    if prefs.get("utc_offset") is not None:
+        if not isinstance(prefs["utc_offset"], (int, float)) or isinstance(prefs["utc_offset"], bool) or not -12 <= prefs["utc_offset"] <= 14:
+            raise BotError("utc_offset must be between -12 and 14 hours")
+        out["utc_offset"] = prefs["utc_offset"]
+    if prefs.get("max_per_hour") is not None:
+        if not isinstance(prefs["max_per_hour"], int) or isinstance(prefs["max_per_hour"], bool) or not 1 <= prefs["max_per_hour"] <= 200:
+            raise BotError("max_per_hour must be 1-200")
+        out["max_per_hour"] = prefs["max_per_hour"]
+    if prefs.get("quiet_allows_high") is not None:
+        out["quiet_allows_high"] = bool(prefs["quiet_allows_high"])
+    return out
+
+
 async def update_user(session: AsyncSession, bot_id: int, username: str, level: str | None = None,
-                      expires_at: datetime | None = None, clear_expiry: bool = False, muted: bool | None = None) -> BotUser:
+                      expires_at: datetime | None = None, clear_expiry: bool = False, muted: bool | None = None,
+                      prefs: dict[str, Any] | None = None) -> BotUser:
     user = await session.scalar(select(BotUser).where(BotUser.bot_id == bot_id, BotUser.username == normalize_user(username)))
     if user is None:
         raise LookupError("unknown user")
@@ -157,6 +187,8 @@ async def update_user(session: AsyncSession, bot_id: int, username: str, level: 
         user.expires_at = expires_at
     if muted is not None:
         user.muted = muted
+    if prefs is not None:
+        user.prefs = clean_prefs(prefs) or None                 # {} clears them
     await session.commit()
     return user
 
@@ -188,6 +220,7 @@ RULE_SPECS: dict[str, dict[str, tuple[str, Any, float | None, float | None]]] = 
     "whale_distribution": {"min_net_usd": ("float", 20_000.0, 0, None), "window_minutes": ("int", 60, 5, 1440)},
     "wallet_cluster_activity": {"window_minutes": ("int", 60, 5, 1440)},
     "lifecycle_change": {},
+    "liquidity_removal": {},
 }
 RULE_KINDS = tuple(RULE_SPECS)
 BOT_SETTING_KEYS = {"networks", "alert_types", "min_score", "min_liquidity_usd", "min_volume_usd", "max_risk_score", "alerts_paused"}

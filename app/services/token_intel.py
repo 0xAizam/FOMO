@@ -16,7 +16,7 @@ from app.database.models import (
     TokenLifecycleEvent,
     WatchlistItem,
 )
-from app.services import data_quality, smart_timeline
+from app.services import data_quality, smart_timeline, token_history
 from app.services import early_entries as ee
 from app.services import intelligence as intel
 from app.services import signals as signal_service
@@ -142,7 +142,14 @@ async def token_profile(session: AsyncSession, chain: str | None, address: str, 
     profile["early_entries"] = [ee.entry_dict(e) for e in entries]
     profile["price_history"] = {"source": "stored smart-money trade prices (observed points, not candles; use the chart endpoint for candles)",
                                 "points": [{"t": t["traded_at"], "price_usd": t["price_usd"]} for t in sorted(trades, key=lambda t: t["traded_at"]) if t.get("price_usd")][-200:]}
-    profile["missing"] += ["liquidity history", "volume history", "holder growth"]  # not stored yet: no historical series from providers
+    series = await token_history.history(session, chain, address, 48, now) if chain else []
+    analysis = token_history.th.summary(series, now)
+    step = max(1, len(series) // 100)
+    profile["history"] = {"source": "snapshots recorded by the worker (the providers keep no history); starts when the app first ranked the token",
+                          "points": series[::step], "analysis": analysis}
+    if len(series) < 3:
+        profile["missing"] += ["liquidity / holder history (fewer than 3 snapshots recorded so far)"]
+    profile["missing"] += ["volume history (provider volume fields are not comparable over time)"]
     watched = await session.scalar(select(WatchlistItem.id).where(WatchlistItem.chain == chain, func.lower(WatchlistItem.address) == address.lower())) if chain else None
     profile["watchlisted"] = bool(watched)
     return profile

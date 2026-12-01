@@ -49,6 +49,7 @@ class UserPatch(BaseModel):
     days: int | None = Field(None, ge=1, le=3650)
     clear_expiry: bool = False
     muted: bool | None = None
+    prefs: dict | None = Field(None, description="quiet_start, quiet_end (hours 0-23), utc_offset, max_per_hour, quiet_allows_high; {} clears")
 
 
 class RuleIn(BaseModel):
@@ -196,7 +197,7 @@ async def patch_user(bot_id: int, username: str, body: UserPatch, principal: Pri
     await _bot(session, principal, bot_id)
     expires = datetime.now(UTC) + timedelta(days=body.days) if body.days else None
     try:
-        user = await bots_service.update_user(session, bot_id, username, body.level, expires, body.clear_expiry, body.muted)
+        user = await bots_service.update_user(session, bot_id, username, body.level, expires, body.clear_expiry, body.muted, body.prefs)
     except (bots_service.BotError, LookupError) as exc:
         raise _refuse(exc) from exc
     return ok(wi._json_safe(bots_service.user_dict(user)))

@@ -140,6 +140,21 @@ async def refresh_clusters(session: AsyncSession = Depends(get_session)):
 
 # ------------------------------------------------------------------ token intelligence
 
+@router.get("/tokens/{address}/history", summary="Recorded price / liquidity / holders of a token over time, with liquidity-removal and holder-growth verdicts")
+async def token_history_series(address: str, chain: str | None = Query(None, pattern=CHAIN_PATTERN), hours: float = Query(48, ge=1, le=336),
+                               session: AsyncSession = Depends(get_session)):
+    from app.services import token_history
+
+    series = await token_history.history(session, chain, address, hours)
+    if not series:
+        raise ApiError(404, "not_found", "No snapshots recorded for this token yet. The worker records the tokens it ranks every 10 minutes.")
+    from app.analyzers import token_history as th
+
+    return ok(wi._json_safe({"points": series, "analysis": th.summary(series, series[-1]["at"].__class__.now(series[-1]["at"].tzinfo))}),
+              source="token_snapshots (recorded by the worker)",
+              note="Verdicts need at least 3 snapshots over 30+ minutes; otherwise they are 'unknown'. Volume is not analysed: the provider's volume fields are not comparable over time.")
+
+
 @router.get("/tokens/{address}/lifecycle/history", summary="Stored lifecycle stage changes of a token")
 async def lifecycle_history(address: str, chain: str | None = Query(None, pattern=CHAIN_PATTERN), limit: int = Query(100, ge=1, le=500),
                             session: AsyncSession = Depends(get_session)):

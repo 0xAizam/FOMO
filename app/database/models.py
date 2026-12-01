@@ -464,6 +464,7 @@ class BotUser(Base):
     level: Mapped[str] = mapped_column(String(10), default="viewer")  # viewer | trader | admin
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     muted: Mapped[bool] = mapped_column(default=False)
+    prefs: Mapped[dict | None] = mapped_column(JSON)  # quiet hours, max alerts per hour
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("bot_id", "username", name="uq_bot_user_name"), Index("ix_bot_users_bot", "bot_id"))
@@ -590,6 +591,71 @@ class FavoriteToken(Base):
     note: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (Index("ix_favorites_owner", "owner_user_id"),)
+
+
+class TraderPosition(Base):
+    """One CLOSED position of a wallet (first buy ... last sell of a token) with what the price did around it."""
+
+    __tablename__ = "trader_positions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(100))
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    proceeds_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    pnl_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 8))
+    roi: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    hold_seconds: Mapped[int | None]
+    entry_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    exit_price: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    peak_after_entry: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    min_after_exit: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    price_points: Mapped[int | None]
+    outcome_source: Mapped[str | None] = mapped_column(String(20))  # candles | observed_trades | None (unknown)
+    pre_pump: Mapped[bool | None]       # None = unknown (never False just because data is missing)
+    pre_dump_exit: Mapped[bool | None]
+    capture_ratio: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("chain", "wallet", "token_address", "opened_at", name="uq_trader_position"),
+        Index("ix_tp_wallet", "chain", "wallet", "closed_at"),
+    )
+
+
+class TraderProfile(Base):
+    """Daily snapshot of how well a wallet times its trades (history of the score, safe to query as-of)."""
+
+    __tablename__ = "trader_profiles"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    wallet: Mapped[str] = mapped_column(String(120))
+    computed_on: Mapped[str] = mapped_column(String(10))
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    score: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    qualifies: Mapped[bool] = mapped_column(default=False)
+    positions: Mapped[int] = mapped_column(default=0)
+    metrics: Mapped[dict | None] = mapped_column(JSON)
+    __table_args__ = (UniqueConstraint("chain", "wallet", "computed_on", name="uq_trader_profile_day"), Index("ix_tprof_score", "computed_on", "score"))
+
+
+class TokenSnapshot(Base):
+    """Price / liquidity / volume / holders of a token over time (collected by the worker; the providers keep no history)."""
+
+    __tablename__ = "token_snapshots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    token_address: Mapped[str] = mapped_column(String(120))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    market_cap_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 6))
+    liquidity_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 6))
+    volume_usd: Mapped[Decimal | None] = mapped_column(Numeric(28, 6))
+    holders: Mapped[int | None]
+    source: Mapped[str | None] = mapped_column(String(20))
+    __table_args__ = (Index("ix_ts_token", "chain", "token_address", "at"),)
 
 
 class FeedSnapshot(Base):

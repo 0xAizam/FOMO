@@ -148,3 +148,17 @@ curl "http://127.0.0.1:8000/api/v1/smart-money?window=7d&min_level=strong"
 curl "http://127.0.0.1:8000/api/v1/smart-money/events?wallet=<address>&since=2026-11-27T00:00:00Z&limit=100"
 curl -H "Authorization: Bearer <key>" "https://your-host/api/v1/alerts?type=GMGN_SMART_MONEY"
 ```
+
+## Added in the trader-database round
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/traders/good`, `/traders/good.csv`, `/traders/{address}/profile`, `/traders/{address}/positions` | good-trader database (see `trader_database.md`) |
+| `GET /api/v1/tokens/{address}/history` | stored price / liquidity / holder snapshots and the liquidity-removal / holder-growth analysis |
+| `GET /api/v1/monitoring`, `GET /api/v1/metrics` | worker heartbeat, feed freshness, queues, providers; Prometheus text (staff only) |
+| `GET /api/v1/compare/wallets?items=chain:addr,...` | up to 6 wallets side by side |
+| `GET /api/v1/wallets/{address}/identity` | same EVM key on other chains, shared funder, funded wallets, cluster (evidence only) |
+| `GET /api/v1/signals/simulate` | fixed amount per stored signal, with assumptions, drawdown and a worst case for missing data |
+| `PATCH /api/v1/bots/{id}/users/{username}` `prefs` | per-user quiet hours (`quiet_start`, `quiet_end`, `utc_offset`), `max_per_hour`, `quiet_allows_high` |
+
+New alert rule kind: `liquidity_removal`.

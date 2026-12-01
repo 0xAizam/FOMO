@@ -93,6 +93,10 @@ async def run() -> None:
     last_signal_scan = 0.0
     last_lifecycle = 0.0
     last_health = 0.0
+    last_traders = 0.0
+    last_snapshots = 0.0
+    last_beat = 0.0
+    loop_started = time.monotonic()
     from app.services import provider_health as _provider_health
 
     _provider_health.ROLE["name"] = "worker"
@@ -196,6 +200,26 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("wallet intelligence pass failed; skipping this window")
                         last_wallets = time.monotonic()
+                    if settings.wallet_intel_enabled and time.monotonic() - last_traders >= 1800:
+                        try:
+                            from app.services import trader_db as _trader_db
+
+                            tres = await _trader_db.run_pass(session)
+                            if tres["profiles"]:
+                                LOGGER.info("Good-trader database: %s profiles refreshed, %s qualify", tres["profiles"], tres["qualifying"])
+                        except Exception:
+                            LOGGER.exception("trader database pass failed; skipping this window")
+                        last_traders = time.monotonic()
+                    if time.monotonic() - last_snapshots >= 300:
+                        try:
+                            from app.services import token_history as _token_history
+
+                            snap = await _token_history.record_from_hot_list(session)
+                            if snap["added"]:
+                                LOGGER.info("Token history: %s snapshots recorded, %s old ones pruned", snap["added"], snap["pruned"])
+                        except Exception:
+                            LOGGER.exception("token history recording failed; skipping this window")
+                        last_snapshots = time.monotonic()
                     if time.monotonic() - last_health >= 15:
                         try:
                             await _provider_health.publish(session)
@@ -292,6 +316,16 @@ async def run() -> None:
                     except Exception:
                         LOGGER.exception("provider alert pull failed; skipping this window")
                 await session.commit()
+            if time.monotonic() - last_beat >= 20:
+                try:
+                    from app.services import monitoring as _monitoring
+
+                    async with SessionLocal() as beat_session:
+                        await _monitoring.beat(beat_session, round(time.monotonic() - loop_started, 1))
+                except Exception:
+                    LOGGER.debug("heartbeat failed", exc_info=True)
+                last_beat = time.monotonic()
+            loop_started = time.monotonic()
             await asyncio.sleep(min(settings.leaderboard_interval_seconds, 10))
     finally:
         manager_task.cancel()

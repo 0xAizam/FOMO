@@ -22,6 +22,7 @@ from app.services import smart_money as sm
 from app.telegram.formatter import (
     TIMEFRAMES,
     format_alert_row,
+    format_good_traders,
     format_holders,
     format_hot_list,
     format_inspection,
@@ -50,6 +51,7 @@ HELP = (
     "/alerts — recent alerts\n"
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
     "/trades &lt;contract&gt; — the real buys and sells of a token (fake ones hidden)\n"
+    "/good [chain] — wallets that enter before pumps and exit before dumps\n"
     "Under every token message: 🔍 Check · 👥 Holders · 🧾 Trades · 📈 5m / 15m / 1h chart buttons\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
     "/signals — recent watchlist dump-then-pump signals\n"
@@ -695,6 +697,16 @@ class TelegramHub:
                       "closes_position": t.get("is_open_or_close") == 1 and t["side"] == "sell"} for t in rows]
             symbol = next((t["token_symbol"] for t in stored if t.get("token_symbol")), None)
             return format_trades(symbol, chain, address, items, trade_quality.summarize(real, filtered, counts)), token_buttons(chain, address)
+
+        @router.message(Command("good"))
+        async def good_cmd(message: Message, command: CommandObject) -> None:
+            if not await guard(message):
+                return
+            from app.services import trader_db
+
+            async with self._session_factory() as session:
+                rows = await trader_db.good_traders(session, chain_arg(command))
+            await message.answer(format_good_traders(rows))
 
         @router.message(Command("trades"))
         async def trades_cmd(message: Message, command: CommandObject) -> None:

@@ -141,7 +141,7 @@ def test_token_summary_uses_stored_facts_and_flags_inventions(env):
     body = env.client().get(f"/api/v1/ai/token/{TOK}/summary").json()["data"]
     assert body["grounded"] is False and "4242" in body["unsupported_numbers"]          # the model invented a number
     user = env.llm.calls[0][1]
-    assert TOK in user and '"independent_buyers": 3' in user and "liquidity history" in user and "live=true" in user
+    assert TOK in user and '"independent_buyers": 3' in user and "liquidity / holder history" in user and "live=true" in user
     assert "gmgn token info" not in user                                                # stored-only: no live data was claimed
 
 

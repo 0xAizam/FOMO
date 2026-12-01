@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analyzers.consensus import LEVELS
@@ -87,6 +87,7 @@ MEANING = {
     "DISTRIBUTION": "Smart wallets are selling much more than they buy: net money is flowing out.",
     "CLUSTER": "Wallets that look linked (shared funder / transfers / repeated co-buying) bought together - treat them as one buyer, not as independent agreement.",
     "LIFECYCLE": "The token moved to another stage of its life, based on the stored data.",
+    "LIQUIDITY": "The liquidity of this token fell sharply from its 24h peak: someone may be pulling the pool. Check before buying or holding.",
 }
 
 
@@ -174,6 +175,14 @@ async def events_for(session: AsyncSession, rule: AlertRule, now: datetime) -> l
                         out.append(Event(f"cluster:{key}:{token}:{bucket}", kind, _smart_text("🕸 <b>WALLET CLUSTER ACTIVITY</b>", chain, token, symbol,
                                          [f"{len(members)} linked wallets (cluster {key[:6]}) bought within {window} min - not independent buyers"]),
                                          chain, token, ctx))
+    elif kind == "liquidity_removal":
+        from app.services import token_history
+
+        for d in await token_history.liquidity_drops(session, since, now):
+            bucket = int(now.timestamp() // 21_600)                      # at most one alert per token per 6 hours
+            out.append(Event(f"liq:{d['chain']}:{d['token']}:{bucket}", kind, _smart_text("💧 <b>LIQUIDITY DROP</b>", d["chain"], d["token"], None,
+                                                                                              [escape(d["evidence"])]),
+                             d["chain"], d["token"], await _hot_context(session, cache, d["chain"], d["token"])))
     elif kind == "lifecycle_change":
         stages = set(params.get("stages") or [])
         for e in (await session.scalars(select(TokenLifecycleEvent).where(TokenLifecycleEvent.at >= since).order_by(TokenLifecycleEvent.at))).all():
@@ -205,6 +214,27 @@ def passes_settings(settings: dict[str, Any], rule_kind: str, event: Event, para
         if risk is None or float(risk) > settings["max_risk_score"]:
             return False
     return True
+
+
+# ------------------------------------------------------------------ per-user preferences
+
+def in_quiet_hours(prefs: dict[str, Any] | None, now: datetime) -> bool:
+    prefs = prefs or {}
+    start, end = prefs.get("quiet_start"), prefs.get("quiet_end")
+    if start is None or end is None:
+        return False
+    hour = (now.astimezone(UTC) + timedelta(hours=float(prefs.get("utc_offset") or 0))).hour
+    return start <= hour < end if start < end else hour >= start or hour < end         # a window may cross midnight
+
+
+def prefs_block(prefs: dict[str, Any] | None, priority: str, now: datetime, sent_last_hour: int) -> str | None:
+    """Why this user should not get this alert right now ('quiet' / 'cap'), or None. High priority may break quiet hours (default) but never the cap."""
+    prefs = prefs or {}
+    if in_quiet_hours(prefs, now) and not (priority == "high" and prefs.get("quiet_allows_high", True)):
+        return "quiet"
+    if prefs.get("max_per_hour") and sent_last_hour >= int(prefs["max_per_hour"]):
+        return "cap"
+    return None
 
 
 # ------------------------------------------------------------------ dispatch
@@ -295,6 +325,16 @@ async def dispatch(session: AsyncSession, send: Send, now: datetime | None = Non
                     if recent:
                         session.add(AlertDelivery(rule_id=rule.id, bot_user_id=user.id, dedupe_key=event.key, sent_at=now, status="suppressed",
                                                   attempts=0, subject=event.subject, kind=event.kind, priority=rule.priority))
+                        await session.commit()
+                        stats["suppressed"] += 1
+                        continue
+                if user.prefs:
+                    sent_hour = await session.scalar(select(func.count(AlertDelivery.id)).where(
+                        AlertDelivery.bot_user_id == user.id, AlertDelivery.status == "sent", AlertDelivery.sent_at >= now - timedelta(hours=1))) or 0
+                    reason = prefs_block(user.prefs, rule.priority, now, int(sent_hour))
+                    if reason:
+                        session.add(AlertDelivery(rule_id=rule.id, bot_user_id=user.id, dedupe_key=event.key, sent_at=now, status="suppressed", attempts=0,
+                                                  subject=event.subject, kind=event.kind, priority=rule.priority, last_error=f"your preference: {reason}"))
                         await session.commit()
                         stats["suppressed"] += 1
                         continue
