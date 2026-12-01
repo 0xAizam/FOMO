@@ -324,13 +324,13 @@ async def test_pick_alerts_announce_new_picks_and_report_their_results(factory):
         await s.commit()
         out = Outbox()
         await alert_rules.dispatch(s, out, now=NOW)
-        assert len(out.sent) == 1 and "RADAR PICK" in out.sent[0][2] and "Target 1" in out.sent[0][2] and "Stop" in out.sent[0][2] and "What this means" in out.sent[0][2]
+        assert len(out.sent) == 1 and "RADAR PICK" in out.sent[0][2] and "Target 1" in out.sent[0][2] and "Stop" in out.sent[0][2] and "THE PLAN" in out.sent[0][2]
         pick = (await s.scalars(select(Pick).where(Pick.score == 72))).one()
         pick.status, pick.result, pick.win, pick.realised_return, pick.closed_at, pick.lesson = "closed", "stopped", False, -0.21, NOW, ["thin liquidity"]
         await s.commit()
         out2 = Outbox()
         await alert_rules.dispatch(s, out2, now=NOW)
-        assert len(out2.sent) == 1 and "PICK RESULT" in out2.sent[0][2] and "stop hit" in out2.sent[0][2] and "thin liquidity" in out2.sent[0][2]
+        assert len(out2.sent) == 1 and "PICK RESULT" in out2.sent[0][2] and "Stop hit" in out2.sent[0][2] and "thin liquidity" in out2.sent[0][2]
     text = format_picks([], {"judged": 0, "model": {}})
     assert "No open pick" in text and "No pick has been judged" in text
     items = [{"symbol": "PKX", "chain": "sol", "score": 72.0, "entry_price": 1.0, "target1": 1.25, "target2": 1.6, "stop": 0.82, "target1_pct": 0.25,
@@ -338,3 +338,24 @@ async def test_pick_alerts_announce_new_picks_and_report_their_results(factory):
     rec = {"judged": 10, "wins": 6, "win_rate": 0.6, "avg_realised_return": 0.04, "model": {"lessons": {"thin liquidity": 3}}}
     full = format_picks(items, rec)
     assert "6/10" in full and "Learned" in full and "+5%" in full and TOK in full
+
+
+def test_pick_message_shows_the_plan_every_reason_the_score_breakdown_and_what_is_missing():
+    from app.analyzers import picks as pk
+    from app.telegram.formatter import format_pick_message, format_pick_result
+
+    f = {"entry_price": 1.0, "liquidity_usd": 40_000.0, "market_cap_usd": 300_000, "holders": 812, "net_usd": 5000.0, "buy_usd": 6000.0, "sell_usd": 1000.0,
+         "independent_buyers": 4, "consensus_score": 70, "consensus_level": "strong", "good_trader_buyers": 2, "risk_score": 15, "risk_level": "low",
+         "top10_holder_rate": 0.2, "bundler_rate": 0.05, "sniper_count": 2, "history_snapshots": 6, "liquidity_trend_ok": True, "change_1h": 20.0}
+    scored = pk.score_pick({**f, "history_snapshots": 0})
+    lv = pk.plan_levels(1.0, 15)
+    p = {"chain": "sol", "token_address": "T" * 40, "symbol": "PKX", "score": scored["score"], "entry_price": 1.0, "target1": lv["target1"], "target2": lv["target2"],
+         "stop": lv["stop"], "target1_pct": 0.25, "target2_pct": 0.6, "stop_pct": -0.18, "horizon_hours": 48, "contributions": scored["contributions"], "model_version": 3}
+    text = format_pick_message(p, {**f, "_missing": scored["missing"]})
+    for needle in ("RADAR PICK", "THE PLAN", "Target 1", "Target 2", "Stop", "reward/risk", "WHY IT QUALIFIES", "4 independent smart-money wallets",
+                   "good-trader database", "net $5", "Liquidity", "still early", "top-10 hold 20%", "Risk engine score", "HOW THE SCORE WAS BUILT",
+                   "Smart-money agreement", "KEEP IN MIND", "liquidity is modest", "no data for", "Model v3", "not financial advice"):
+        assert needle in text, needle
+    assert len(text) < 4000
+    res = format_pick_result({**p, "result": "stopped", "realised_return": -0.21, "max_price": 1.1, "min_price": 0.8, "lesson": ["thin liquidity"]})
+    assert "Stop hit" in res and "-21.0%" in res and "WHAT THE RADAR LEARNS" in res and "thin liquidity" in res

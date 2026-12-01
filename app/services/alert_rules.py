@@ -95,9 +95,9 @@ MEANING = {
 
 def _smart_text(title: str, chain: str, token: str, symbol: str | None, lines: list[str]) -> str:
     key = next((k for k in MEANING if k in title.upper()), None)
-    meaning = [f"<b>What this means:</b> {MEANING[key]}"] if key else []
-    return "\n".join([f"{title} · <b>{escape(str(symbol or short(token)))}</b> <i>{escape(chain)}</i>", *lines, *meaning,
-                     f"<b>Check first:</b> /check <code>{escape(token)}</code> · /trades", token_links(chain, token),
+    meaning = [f"💡 <b>What this means:</b> {MEANING[key]}"] if key else []
+    return "\n".join([f"{title} · <b>{escape(str(symbol or short(token)))}</b> <i>{escape(chain)}</i>", "━━━━━━━━━━━━━━━━━━", *lines, "", *meaning,
+                     f"🔎 <b>Check first:</b> /check <code>{escape(token)}</code> · /trades", "", f"<code>{escape(token)}</code>", token_links(chain, token),
                      "<i>Information only, not financial advice.</i>"])[:4000]
 
 
@@ -183,13 +183,12 @@ async def events_for(session: AsyncSession, rule: AlertRule, now: datetime) -> l
         for p in (await session.scalars(select(Pick).where(Pick.created_at >= since).order_by(Pick.created_at))).all():
             if float(p.score) < float(params.get("min_score", 0)):
                 continue
-            e = float(p.entry_price)
-            lines = [f"Score <b>{float(p.score):.0f}</b>/100 · entry ≈ {e:.8g}",
-                     f"🎯 Target 1: {float(p.target1):.8g} (+{(float(p.target1) / e - 1) * 100:.0f}%) · Target 2: {float(p.target2):.8g} (+{(float(p.target2) / e - 1) * 100:.0f}%)",
-                     f"🛑 Stop: {float(p.stop):.8g} ({(float(p.stop) / e - 1) * 100:.0f}%) · valid {p.horizon_hours}h",
-                     *[escape(r) for r in (p.reasons or [])[:4]]]
-            out.append(Event(f"pick:{p.id}", kind, _smart_text("⭐ <b>RADAR PICK</b>", p.chain, p.token_address, p.token_symbol, lines),
-                             p.chain, p.token_address, await _hot_context(session, cache, p.chain, p.token_address)))
+            from app.services import picks as picks_service
+            from app.telegram.formatter import format_pick_message
+
+            d = picks_service.pick_dict(p, full=True)
+            out.append(Event(f"pick:{p.id}", kind, format_pick_message(d, d["features"]), p.chain, p.token_address,
+                             await _hot_context(session, cache, p.chain, p.token_address)))
     elif kind == "pick_result":
         from app.database.models import Pick
 
@@ -197,10 +196,11 @@ async def events_for(session: AsyncSession, rule: AlertRule, now: datetime) -> l
         for p in (await session.scalars(select(Pick).where(Pick.closed_at >= since, Pick.status == "closed").order_by(Pick.closed_at))).all():
             if p.result not in label:
                 continue
-            ret = f"{float(p.realised_return) * 100:+.1f}% (after 3% cost)" if p.realised_return is not None else "n/a"
-            lines = [f"{label[p.result]} · result {ret}", *([f"Lesson: {escape('; '.join(p.lesson))}"] if p.lesson else [])]
-            out.append(Event(f"pickres:{p.id}", kind, _smart_text("📋 <b>PICK RESULT</b>", p.chain, p.token_address, p.token_symbol, lines),
-                             p.chain, p.token_address, await _hot_context(session, cache, p.chain, p.token_address)))
+            from app.services import picks as picks_service
+            from app.telegram.formatter import format_pick_result
+
+            out.append(Event(f"pickres:{p.id}", kind, format_pick_result(picks_service.pick_dict(p)), p.chain, p.token_address,
+                             await _hot_context(session, cache, p.chain, p.token_address)))
     elif kind == "liquidity_removal":
         from app.services import token_history
 

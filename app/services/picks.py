@@ -89,7 +89,7 @@ def _reasons(f: dict[str, Any], scored: dict[str, Any]) -> list[str]:
     return out
 
 
-async def generate(session: AsyncSession, settings: Settings, now: datetime | None = None, client: GmgnClient | None = None) -> dict[str, Any]:
+async def generate(session: AsyncSession, settings: Settings, now: datetime | None = None, client: GmgnClient | None = None, notifier: Any = None) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     stats = {"considered": 0, "created": 0, "blocked": 0, "below_score": 0}
     rows, at = await load_snapshot(session, HOT_KEY)
@@ -123,6 +123,7 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
             continue
         ranked.append((pk.score_pick(f, model)["score"], f))
     ranked.sort(key=lambda x: -x[0])
+    fresh: list[Pick] = []
     for _, f in ranked[:8]:                                          # only the shortlist costs live requests
         if stats["created"] >= MAX_NEW_PER_PASS or len(open_picks) + stats["created"] >= MAX_OPEN:
             break
@@ -143,13 +144,17 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
             stats["below_score"] += 1
             continue
         levels = pk.plan_levels(f["entry_price"], f.get("risk_score"), model)
-        session.add(Pick(
+        f["_missing"] = scored["missing"]
+        pick = Pick(
             chain=f["chain"], token_address=f["token_address"], token_symbol=f.get("symbol"), created_at=now, score=_dec(scored["score"]),
             entry_price=_dec(f["entry_price"]), target1=_dec(levels["target1"]), target2=_dec(levels["target2"]), stop=_dec(levels["stop"]),
             horizon_hours=pk.HORIZON_HOURS, features=f, contributions=scored["contributions"], reasons=_reasons(f, scored),
-            model_version=int(model.get("version", 0))))
+            model_version=int(model.get("version", 0)))
+        session.add(pick)
+        fresh.append(pick)
         stats["created"] += 1
     await session.commit()
+    await _announce(notifier, fresh, "new")
     return stats
 
 
@@ -160,7 +165,7 @@ def _plan(first: datetime, now: datetime, horizon_hours: float) -> tuple[str, in
     return name, seconds, int(end)
 
 
-async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Settings, budget: int, now: datetime | None = None) -> dict[str, int]:
+async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Settings, budget: int, now: datetime | None = None, notifier: Any = None) -> dict[str, int]:
     """Check open picks against candles; closes the ones whose target, stop or horizon was reached and writes a lesson for each loss."""
     now = now or datetime.now(UTC)
     picks = (await session.scalars(select(Pick).where(Pick.status == "open").order_by(Pick.created_at))).all()
@@ -169,6 +174,7 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
         if _aware(p.created_at) + timedelta(minutes=10) <= now:
             by_token[(p.chain, p.token_address)].append(p)
     requests = closed = 0
+    just_closed: list[Pick] = []
     for (chain, token), group in by_token.items():
         if requests >= budget:
             break
@@ -186,9 +192,11 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
         for p in group:
             if apply_evaluation(p, candles, seconds, now):
                 closed += 1
+                just_closed.append(p)
     await session.commit()
     if closed:
         await relearn(session, now)
+        await _announce(notifier, just_closed, "result")
     return {"requests": requests, "closed": closed}
 
 
@@ -228,7 +236,22 @@ async def relearn(session: AsyncSession, now: datetime | None = None) -> dict[st
     return model
 
 
-def pick_dict(p: Pick, price: float | None = None) -> dict[str, Any]:
+async def _announce(notifier: Any, picks: list[Pick], kind: str) -> None:
+    """Send each new pick (full evidence) or result to the Telegram hub. A failed send never affects the stored pick."""
+    if notifier is None:
+        return
+    from app.telegram.formatter import format_pick_message, format_pick_result
+
+    for p in picks:
+        try:
+            d = pick_dict(p, full=True)
+            text = format_pick_message(d, d["features"]) if kind == "new" else format_pick_result(d)
+            await notifier.send(text, html=True, token=(p.chain, p.token_address))
+        except Exception:
+            LOGGER.exception("could not announce pick %s", p.id)
+
+
+def pick_dict(p: Pick, price: float | None = None, full: bool = False) -> dict[str, Any]:
     def f(v):
         return float(v) if v is not None else None
 
@@ -240,6 +263,8 @@ def pick_dict(p: Pick, price: float | None = None) -> dict[str, Any]:
            "max_price": f(p.max_price), "min_price": f(p.min_price), "closed_at": _aware(p.closed_at), "reasons": p.reasons or [],
            "contributions": p.contributions or [], "lesson": p.lesson or [], "model_version": p.model_version,
            "good_trader_wallets": (p.features or {}).get("good_trader_wallets", []), "risk_score": (p.features or {}).get("risk_score")}
+    if full:
+        out["features"] = p.features or {}
     if price:
         out["current_price"], out["current_return"] = price, round(price / entry - 1, 4)
     return out

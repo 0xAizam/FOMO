@@ -206,3 +206,26 @@ def test_api_lists_picks_and_the_track_record_and_gets_one(env):
     assert client.get("/api/v1/picks/track-record").json()["data"]["open"] == 1
     assert client.get(f"/api/v1/picks/{pick['id']}").json()["data"]["features"]["good_trader_buyers"] == 1
     assert client.get("/api/v1/picks/9999").status_code == 404
+
+
+def test_a_new_pick_and_its_result_are_sent_to_telegram_with_the_token_buttons(env):
+    seed_market(env)
+    sent = []
+
+    class Hub:
+        async def send(self, text, html=False, token=None, **kw):
+            sent.append((text, token))
+            return True
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW, notifier=Hub())
+        pick = (await session.scalars(select(Pick))).one()
+        t0 = pick.created_at.replace(tzinfo=UTC).timestamp()
+        svc.apply_evaluation(pick, [{"t": t0 + 300, "o": 1, "h": 1.4, "l": 0.99, "c": 1.3}], 300, NOW + timedelta(hours=1))
+        await session.commit()
+        await svc._announce(Hub(), [pick], "result")
+
+    env.run(run)
+    assert len(sent) == 2 and sent[0][1] == ("sol", TOK)
+    assert "RADAR PICK" in sent[0][0] and "WHY IT QUALIFIES" in sent[0][0] and "good-trader database" in sent[0][0]
+    assert "PICK RESULT" in sent[1][0] and "Target 1 reached" in sent[1][0]

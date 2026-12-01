@@ -260,7 +260,7 @@ async def run() -> None:
                         try:
                             from app.services import picks as _picks
 
-                            made = await _picks.generate(session, settings, client=gmgn_client)
+                            made = await _picks.generate(session, settings, client=gmgn_client, notifier=hub)
                             if made["created"]:
                                 LOGGER.info("Radar picks: %s new (considered %s, blocked %s)", made["created"], made["considered"], made["blocked"])
                         except Exception:
@@ -270,7 +270,7 @@ async def run() -> None:
                         try:
                             from app.services import picks as _picks
 
-                            done = await _picks.evaluate_open(session, gmgn_client, settings, settings.signal_eval_budget)
+                            done = await _picks.evaluate_open(session, gmgn_client, settings, settings.signal_eval_budget, notifier=hub)
                             if done["closed"]:
                                 LOGGER.info("Radar picks: %s closed and learned from", done["closed"])
                         except Exception:

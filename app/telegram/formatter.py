@@ -69,11 +69,11 @@ def token_name(row: dict[str, Any]) -> str:
 
 def format_hot_token(index: int, row: dict[str, Any]) -> str:
     lines = [
-        f"<b>{index}. {token_name(row)}</b>  🔥 {float(row.get('heat') or 0):.0f}  "
+        f"<b>{index}. {token_name(row)}</b>  🔥 <b>{float(row.get('heat') or 0):.0f}</b>  "
         f"<i>{escape(str(row.get('chain') or ''))}</i>",
-        f"MC {money(row.get('market_cap_usd'))} · Liq {money(row.get('liquidity_usd'))} · "
-        f"Vol {money(row.get('volume_usd'))}",
-        f"5m {pct(row.get('change_5m'))} · 1h {pct(row.get('change_1h'))}",
+        f"💰 MC {money(row.get('market_cap_usd'))} · 💧 Liq {money(row.get('liquidity_usd'))} · "
+        f"📊 Vol {money(row.get('volume_usd'))}",
+        f"⏱ 5m {pct(row.get('change_5m'))} · 1h {pct(row.get('change_1h'))}",
     ]
     sm = row.get("smart_money")
     if sm:
@@ -94,7 +94,7 @@ def format_hot_token(index: int, row: dict[str, Any]) -> str:
 def format_hot_list(rows: list[dict[str, Any]], title: str = "🔥 Hot tokens", limit: int = 6) -> str:
     if not rows:
         return f"<b>{title}</b>\nNothing yet — the worker has not produced a ranking."
-    body = "\n\n".join(format_hot_token(i, row) for i, row in enumerate(rows[:limit], start=1))
+    body = f"\n{DIVIDER}\n".join(format_hot_token(i, row) for i, row in enumerate(rows[:limit], start=1))
     legend = ("\n\n<i>Heat = a 0-100 score that adds up independent signals (trending, smart-money buying, momentum) and subtracts risk flags. "
               "It screens tokens; it is not a buy signal.</i>")
     return f"<b>{title}</b>\n\n{body}{legend}"
@@ -120,7 +120,7 @@ def format_smart_list(rows: list[dict[str, Any]], limit: int = 6) -> str:
     title = "🧠 Smart money is buying"
     if not rows:
         return f"<b>{title}</b>\nNo smart-money buys in the window yet."
-    body = "\n\n".join(format_smart_token(i, row) for i, row in enumerate(rows[:limit], start=1))
+    body = f"\n{DIVIDER}\n".join(format_smart_token(i, row) for i, row in enumerate(rows[:limit], start=1))
     legend = ("\n\n<i>Wallets are the ones GMGN tags as smart money or KOL. The level (weak, medium, strong, very strong) says how many of them bought "
               "close together; it is not a prediction. /trades shows the real buys and sells of a token.</i>")
     return f"<b>{title}</b>\n\n{body}{legend}"
@@ -176,14 +176,13 @@ def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
     head = f"{icon} <b>{escape(title)}</b>"
     if symbol or address:
         head += f" · <b>{escape(str(symbol or short(address)))}</b>" + (f" <i>{escape(str(chain))}</i>" if chain else "")
-    lines = [head, f"<b>What happened:</b> {escape(str(payload.get('text') or '-'))}"]
+    lines = [head, DIVIDER, f"📌 <b>What happened:</b> {escape(str(payload.get('text') or '-'))}"]
     if value_label and payload.get("usdValue") is not None:
-        lines.append(f"<b>{value_label}:</b> {money(payload['usdValue'])}")
-    lines.append(f"<b>What this means:</b> {escape(meaning)}")
+        lines.append(f"💵 <b>{value_label}:</b> {money(payload['usdValue'])}")
+    lines += ["", f"💡 <b>What this means:</b> {escape(meaning)}"]
     if address:
-        lines.append(f"<b>Check first:</b> /check <code>{escape(address)}</code> (safety and holders) · /trades (real buys and sells) · /chart")
-        lines.append(f"<code>{escape(address)}</code>")
-        lines.append(token_links(chain, address))
+        lines.append(f"🔎 <b>Check first:</b> /check <code>{escape(address)}</code> (safety and holders) · /trades (real buys and sells) · /chart")
+        lines += ["", f"<code>{escape(address)}</code>", token_links(chain, address)]
     lines.append("<i>Information only, not financial advice.</i>")
     return "\n".join(lines)[:4000]
 
@@ -332,26 +331,138 @@ def format_holders(report: dict[str, Any], limit: int = 15) -> str:
     return "\n".join(lines)[:4000]
 
 
-def format_picks(picks: list[dict[str, Any]], record: dict[str, Any], limit: int = 6) -> str:
-    """The radar's open picks with entry / targets / stop, plus how its past picks did."""
-    lines = ["⭐ <b>Radar picks</b> - tokens where several kinds of evidence line up"]
+DIVIDER = "━━━━━━━━━━━━━━━━━━"
+FACTOR_TEXT = {
+    "consensus": "Smart-money agreement", "good_traders": "Good-trader wallets", "net_buying": "Net buying", "liquidity": "Liquidity",
+    "risk": "Risk checks", "holders": "Holder structure", "history": "Our own price/liquidity history", "momentum": "Entry timing",
+}
+
+
+def _bar(value: float, width: int = 10) -> str:
+    filled = max(0, min(width, round(value / 100 * width)))
+    return "█" * filled + "░" * (width - filled)
+
+
+def _price(value: Any) -> str:
+    try:
+        return f"{float(value):.8g}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def pick_why(f: dict[str, Any]) -> list[str]:
+    """Plain-language reasons this token qualified, each one backed by a number that was stored with the pick."""
+    out = []
+    if f.get("independent_buyers"):
+        out.append(f"🧠 <b>{f['independent_buyers']} independent smart-money wallets</b> bought it (consensus {escape(str(f.get('consensus_level') or '?'))}, "
+                   f"score {_n(f.get('consensus_score'))}/100). Linked wallets count once, so this is real agreement, not one operator.")
+    if f.get("good_trader_buyers"):
+        out.append(f"🏆 <b>{f['good_trader_buyers']} wallet(s) from our good-trader database</b> are in it: wallets that historically entered before pumps and left before dumps.")
+    elif f.get("good_trader_buyers") == 0:
+        out.append("🏆 No good-trader-database wallet is in it yet (the call rests on the other evidence).")
+    if f.get("buy_usd"):
+        out.append(f"💵 Smart money <b>net {money(f.get('net_usd'))}</b> in the last 24h (bought {money(f.get('buy_usd'))}, sold {money(f.get('sell_usd'))}): money is flowing in, not out.")
+    if f.get("liquidity_usd"):
+        out.append(f"💧 Liquidity <b>{money(f['liquidity_usd'])}</b>" + (f", market cap {money(f['market_cap_usd'])}" if f.get("market_cap_usd") else "")
+                   + (f", {int(f['holders']):,} holders" if f.get("holders") else "") + " - enough depth to enter and leave a small position.")
+    if f.get("change_1h") is not None:
+        c = float(f["change_1h"])
+        out.append(f"⏱ Price {c:+.0f}% in 1h - " + ("<b>still early</b>, not a vertical chase." if c < 40 else "already moving; a late entry is riskier."))
+    parts = []
+    if f.get("top10_holder_rate") is not None:
+        parts.append(f"top-10 hold {float(f['top10_holder_rate']) * 100:.0f}%")
+    if f.get("bundler_rate") is not None:
+        parts.append(f"bundlers {float(f['bundler_rate']) * 100:.0f}%")
+    if f.get("sniper_count") is not None:
+        parts.append(f"{int(f['sniper_count'])} snipers")
+    if parts:
+        out.append("👥 Holders: " + ", ".join(parts) + ".")
+    if f.get("risk_score") is not None:
+        out.append(f"🛡 Risk engine score <b>{_n(f['risk_score'])}</b> ({escape(str(f.get('risk_level') or 'n/a'))}); no honeypot, wash-trading or blocked flag.")
+    else:
+        out.append("🛡 No honeypot, wash-trading or blocked flag; the full risk engine could not be read for this pick.")
+    if (f.get("history_snapshots") or 0) >= 3:
+        out.append(f"📈 Our own snapshots ({f['history_snapshots']}): " + ("liquidity stable, no pool pull." if f.get("liquidity_trend_ok") else "liquidity not confirmed stable."))
+    return out
+
+
+def _n(value: Any) -> str:
+    try:
+        return f"{float(value):.0f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def format_pick_message(p: dict[str, Any], f: dict[str, Any] | None = None) -> str:
+    """A new pick: the plan (entry, targets, stop), why it qualifies with the numbers, what is unknown, and how to treat it."""
+    f = f or {}
+    e = p["entry_price"]
+    rr = abs(p["target1_pct"] / p["stop_pct"]) if p.get("stop_pct") else None
+    name = escape(str(p.get("symbol") or short(p["token_address"])))
+    lines = [f"⭐ <b>RADAR PICK</b> · <b>{name}</b> {CHAIN_EMOJI.get(p['chain'], '')}<i>{escape(p['chain'])}</i>", DIVIDER,
+             f"<b>Score {p['score']:.0f}/100</b>  {_bar(p['score'])}", "",
+             "<b>📍 THE PLAN</b>", f"Entry ≈ <code>{_price(e)}</code>",
+             f"🎯 Target 1  <code>{_price(p['target1'])}</code>  <b>+{p['target1_pct'] * 100:.0f}%</b>",
+             f"🎯 Target 2  <code>{_price(p['target2'])}</code>  <b>+{p['target2_pct'] * 100:.0f}%</b>",
+             f"🛑 Stop  <code>{_price(p['stop'])}</code>  <b>{p['stop_pct'] * 100:.0f}%</b>",
+             f"⏳ Valid {p['horizon_hours']}h" + (f" · reward/risk ≈ {rr:.1f}" if rr else ""), "",
+             "<b>✅ WHY IT QUALIFIES</b>", *pick_why(f), ""]
+    if p.get("contributions"):
+        lines.append("<b>📊 HOW THE SCORE WAS BUILT</b>")
+        for c in p["contributions"]:
+            lines.append(f"<code>{_bar(c['strength'] * 100, 5)}</code> {escape(FACTOR_TEXT.get(c['factor'], c['factor']))} {c['points']:.0f}/{c['max_points']:.0f}")
+    missing = [FACTOR_TEXT.get(n, n) for n in (f.get("_missing") or [])]
+    warn = []
+    if missing:
+        warn.append("no data for: " + ", ".join(missing) + " (the score is discounted for this)")
+    if (f.get("liquidity_usd") or 0) < 50_000:
+        warn.append("liquidity is modest: slippage can be large")
+    if (f.get("change_1h") or 0) >= 40:
+        warn.append("price already moved strongly in the last hour")
+    lines += ["", "<b>⚠️ KEEP IN MIND</b>", *[f"• {escape(w)}" for w in warn],
+              "• The stop is the exit plan: if price touches it, the idea was wrong.",
+              "• Targets are statistical, learned from earlier picks - not a promise.",
+              f"• Model v{p.get('model_version', 0)}: the radar checks this pick with real candles and reports the result here.", "",
+              f"<code>{escape(p['token_address'])}</code>", token_links(p["chain"], p["token_address"]), "<i>Information only, not financial advice. Check it yourself.</i>"]
+    return "\n".join(lines)[:4000]
+
+
+def format_pick_result(p: dict[str, Any]) -> str:
+    label = {"target1": ("✅", "Target 1 reached"), "target2": ("🚀", "Target 2 reached"), "stopped": ("❌", "Stop hit"), "expired": ("⏱", "Time window ended"),
+             "nodata": ("❔", "No candle data")}
+    icon, text = label.get(p.get("result"), ("📋", "Closed"))
+    name = escape(str(p.get("symbol") or short(p["token_address"])))
+    lines = [f"{icon} <b>PICK RESULT</b> · <b>{name}</b> <i>{escape(p['chain'])}</i>", DIVIDER, f"<b>{text}</b>", f"Entry <code>{_price(p['entry_price'])}</code>"]
+    if p.get("realised_return") is not None:
+        lines.append(f"Result if the plan was followed exactly: <b>{p['realised_return'] * 100:+.1f}%</b> (after a 3% cost)")
+    if p.get("max_price"):
+        lines.append(f"Highest {_price(p['max_price'])} ({(p['max_price'] / p['entry_price'] - 1) * 100:+.0f}%) · lowest {_price(p['min_price'])} ({(p['min_price'] / p['entry_price'] - 1) * 100:+.0f}%)")
+    if p.get("lesson"):
+        lines += ["", "<b>📚 WHAT THE RADAR LEARNS</b>", *[f"• {escape(x)}" for x in p["lesson"]]]
+    lines += ["", "<i>Every result, good or bad, adjusts how much the radar trusts each kind of evidence.</i>"]
+    return "\n".join(lines)[:4000]
+
+
+def format_picks(picks: list[dict[str, Any]], record: dict[str, Any], limit: int = 5) -> str:
+    """The open picks (compact) and the radar's track record."""
+    lines = ["⭐ <b>RADAR PICKS</b>", DIVIDER]
     if not picks:
         lines.append("No open pick right now: nothing passed every safety gate with a high enough score.")
     for p in picks[:limit]:
-        cur = f" · now {p['current_return']:+.0%}" if p.get("current_return") is not None else ""
-        lines.append(f"\n<b>{escape(p.get('symbol') or short(p['token_address']))}</b> <i>{escape(p['chain'])}</i> · score <b>{p['score']:.0f}</b>{cur}\n"
-                     f"entry {p['entry_price']:.8g} · 🎯 {p['target1']:.8g} (+{p['target1_pct']:.0%}) / {p['target2']:.8g} (+{p['target2_pct']:.0%}) · "
-                     f"🛑 {p['stop']:.8g} ({p['stop_pct']:.0%})\n<code>{escape(p['token_address'])}</code>")
+        cur = f" · now <b>{p['current_return']:+.0%}</b>" if p.get("current_return") is not None else ""
+        lines += ["", f"<b>{escape(p.get('symbol') or short(p['token_address']))}</b> {CHAIN_EMOJI.get(p['chain'], '')}<i>{escape(p['chain'])}</i> · score <b>{p['score']:.0f}</b>{cur}",
+                  f"Entry <code>{_price(p['entry_price'])}</code> · 🎯 +{p['target1_pct']:.0%} / +{p['target2_pct']:.0%} · 🛑 {p['stop_pct']:.0%}"]
         for r in p["reasons"][:3]:
             lines.append(f"• {escape(r)}")
+        lines.append(f"<code>{escape(p['token_address'])}</code>")
     n = record.get("judged") or 0
+    lines += ["", "<b>📈 TRACK RECORD</b>"]
     if n:
-        lines.append(f"\n📈 Track record: {record['wins']}/{n} picks reached a target before the stop ({record['win_rate']:.0%}); "
-                     f"average {record['avg_realised_return']:+.1%} per pick after costs.")
+        lines.append(f"{record['wins']}/{n} picks reached a target before the stop (<b>{record['win_rate']:.0%}</b>) · average {record['avg_realised_return']:+.1%} per pick after costs")
         for reason, count in list((record["model"].get("lessons") or {}).items())[:2]:
             lines.append(f"📚 Learned: losses often had '{escape(reason)}' ({count}×)")
     else:
-        lines.append("\n📈 No pick has been judged yet - the radar checks each one against real candles and learns from the result.")
+        lines.append("No pick has been judged yet - each one is checked against real candles and the radar learns from the result.")
     lines.append("<i>Statistical, not a promise. Information only, not financial advice.</i>")
     return "\n".join(lines)[:4000]
 
