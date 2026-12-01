@@ -166,3 +166,5 @@ New alert rule kind: `liquidity_removal`.
 | `GET /api/v1/picks`, `/picks/track-record`, `/picks/{id}` | radar picks with targets and stop, their candle-checked results and the learned model (see `picks.md`) |
 
 New alert rule kinds: `new_pick`, `pick_result`.
+
+| `POST /api/v1/auth/telegram` | sign in from the Telegram Mini App (signed `initData` + access list; plain user role, 1-day session; see `telegram_miniapp.md`) |

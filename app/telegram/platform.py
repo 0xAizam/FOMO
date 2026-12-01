@@ -49,6 +49,7 @@ def _command(message: Any) -> str:
 
 
 class PlatformBotHub(TelegramHub):
+    webapp_enabled = False
     admin_removal_hint = "⛔ That user is an admin of this bot. Change their level first (/setlevel @user viewer)."
 
     def __init__(self, settings: Settings, session_factory, bot_id: int, token: str) -> None:

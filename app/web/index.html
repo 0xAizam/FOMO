@@ -25,6 +25,8 @@ nav{display:flex;gap:2px;padding:0 14px}
 nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mute);padding:10px 14px;cursor:pointer;font-size:14px}
 nav button.on{color:var(--text);border-color:var(--gold);font-weight:600}
 main{padding:16px 18px 60px}
+@media(max-width:700px){.bar{padding:8px 10px;gap:8px}main{padding:10px 8px 50px}nav{overflow-x:auto;padding:0 6px;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{padding:9px 10px;white-space:nowrap;font-size:13px}.cards{grid-template-columns:repeat(2,1fr)}table{font-size:12px}#drawer{width:100%}}
+body.tg header{position:static}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .card .k{color:var(--mute);font-size:12px}.card .v{font-size:20px;font-weight:700;margin-top:2px}
@@ -917,7 +919,19 @@ $("#safe").addEventListener("change",e=>{state.safe=e.target.checked;render()});
 $("#refresh").addEventListener("click",()=>{cd=15;load()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")$("#drawer").classList.remove("open")});
 let cd=15;setInterval(()=>{cd--;if(cd<=0){cd=15;load()}$("#cd").textContent=cd},1000);
-load();
+async function tgBoot(){
+ /* Opened from the Telegram bot (Mini App): sign in with Telegram's signed data; the server checks the access list. */
+ if(!/tgWebAppData=/.test(location.hash))return "";
+ try{
+  await new Promise((ok,no)=>{const sc=document.createElement("script");sc.src="https://telegram.org/js/telegram-web-app.js";sc.onload=ok;sc.onerror=()=>no(new Error("Could not load the Telegram script"));document.head.appendChild(sc)});
+  const W=window.Telegram.WebApp;W.ready();W.expand();document.body.classList.add("tg");
+  if(!W.initData)throw new Error("Open this page from the bot's Dashboard button");
+  const r=await _nativeFetch("/api/v1/auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({init_data:W.initData})});
+  const d=await r.json();if(!r.ok||d.error)throw new Error((d.error&&d.error.message)||("HTTP "+r.status));
+  sessionStorage.setItem(tokenKey,d.data.token);return "";
+ }catch(e){document.querySelector("main").innerHTML=`<div class="empty down">${esc(e.message||e)}<br><span class="m">Ask the owner to add you to the access list, then reopen the app from the bot.</span></div>`;return "fail"}
+}
+tgBoot().then(r=>{if(r!=="fail")load()});
 </script>
 </body>
 </html>

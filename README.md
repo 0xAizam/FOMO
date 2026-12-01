@@ -111,6 +111,7 @@ Put them in your local **`.env`** (git-ignored). A missing key only disables its
 | `TELEGRAM_BOT_TOKEN` | the main Telegram bot | [@BotFather](https://t.me/BotFather) → `/newbot` |
 | `TELEGRAM_ALLOWED_USERS` | who may use the main bot (your username, no `@`) — **always set it** | your own username |
 | `TELEGRAM_ACCESS_CONTACT` | the Telegram username people who are not on the list are told to message (no `@`) | your own username |
+| `TELEGRAM_WEBAPP_URL` | public https address of the dashboard: opens it inside Telegram (menu button, `/app`); see `docs/telegram_miniapp.md` | empty = off |
 | `ANTHROPIC_API_KEY` | the optional AI layer | <https://console.anthropic.com> |
 | `BOT_ENCRYPTION_KEY` | optional Fernet key for bot tokens added in the dashboard (otherwise `.runtime/bot_secret.key` is created) | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `API_AUTH_KEYS` | owner API keys for remote access (plain or `sha256:<digest>`) | you choose them |

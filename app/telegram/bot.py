@@ -53,6 +53,7 @@ HELP = (
     "/check &lt;contract&gt; — safety check, holders and who holds the token\n"
     "/trades &lt;contract&gt; — the real buys and sells of a token (fake ones hidden)\n"
     "/good [chain] — wallets that enter before pumps and exit before dumps\n"
+    "/app — open the full dashboard inside Telegram (when configured)\n"
     "/picks — the radar's recommended tokens with targets and stop, and its track record\n"
     "Under every token message: 🔍 Check · 👥 Holders · 🧾 Trades · 📈 5m / 15m / 1h chart buttons\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
@@ -80,6 +81,7 @@ def normalize_user(value: str | None) -> str:
 
 
 class TelegramHub:
+    webapp_enabled = True  # the Mini App signs in with the main bot's token, so only this hub offers it
     supports_buttons = True  # send(token=(chain, address)) puts Check / Holders / Trades / chart buttons under the message
 
     """Bot + broadcaster. `send()` matches the old notifier interface."""
@@ -700,6 +702,24 @@ class TelegramHub:
             symbol = next((t["token_symbol"] for t in stored if t.get("token_symbol")), None)
             return format_trades(symbol, chain, address, items, trade_quality.summarize(real, filtered, counts)), token_buttons(chain, address)
 
+        @router.message(Command("app"))
+        async def app_cmd(message: Message) -> None:
+            if not await guard(message):
+                return
+            url = (self.settings.telegram_webapp_url or "").strip() if self.webapp_enabled else ""
+            if not url.startswith("https://"):
+                await message.answer("📱 The in-Telegram dashboard is not set up yet. The owner needs to set TELEGRAM_WEBAPP_URL to a public https address "
+                                     "(see docs/telegram_miniapp.md).")
+                return
+            if message.chat.type != "private":
+                await message.answer("🔒 Open the bot in a private chat and send /app there.")
+                return
+            from aiogram.types import WebAppInfo
+
+            await message.answer("📱 <b>Token Radar dashboard</b>\nHot tokens, smart money, picks, good traders, wallets, signals and more - inside Telegram.",
+                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📊 Open dashboard", web_app=WebAppInfo(url=url))]]),
+                                 parse_mode="HTML")
+
         @router.message(Command("picks"))
         async def picks_cmd(message: Message) -> None:
             if not await guard(message):
@@ -894,6 +914,19 @@ class TelegramHub:
         dispatcher.include_router(router)
         return dispatcher
 
+    async def _set_menu_button(self, bot) -> None:
+        """Put an "Open dashboard" button next to the message box of every chat with the bot (only with an https TELEGRAM_WEBAPP_URL)."""
+        url = (self.settings.telegram_webapp_url or "").strip()
+        if not self.webapp_enabled or not url.startswith("https://"):
+            return
+        try:
+            from aiogram.types import MenuButtonWebApp, WebAppInfo
+
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Dashboard", web_app=WebAppInfo(url=url)))
+            LOGGER.info("Telegram menu button now opens the dashboard")
+        except Exception as exc:
+            LOGGER.warning("could not set the Telegram menu button: %s", type(exc).__name__)
+
     async def run_polling(self) -> None:
         """Run until cancelled. A bad token or network error never kills the worker."""
         if not self.enabled or not self._session_factory:
@@ -904,6 +937,7 @@ class TelegramHub:
             bot = self._get_bot()
             me = await bot.get_me()
             LOGGER.info("Telegram bot @%s is polling (%s chat(s) registered)", me.username, len(self.chats))
+            await self._set_menu_button(bot)
             await self._dispatcher.start_polling(bot, handle_signals=False, close_bot_session=False)
         except asyncio.CancelledError:
             raise

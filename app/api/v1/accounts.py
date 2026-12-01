@@ -94,6 +94,29 @@ async def login(body: LoginIn, request: Request, session: AsyncSession = Depends
     return ok({"token": token, "token_type": "Bearer", "expires_in_days": accounts.SESSION_DAYS, "user": accounts.user_dict(user)})
 
 
+class TelegramIn(BaseModel):
+    init_data: str = Field(min_length=10, max_length=4096, repr=False)
+
+
+TELEGRAM_LIMITER = RateLimiter(limit=60, window_seconds=600)
+
+
+@public.post("/telegram", summary="Sign in from the Telegram Mini App (signed initData + access list; plain user role, 1-day session)")
+async def telegram_sign_in(body: TelegramIn, request: Request, session: AsyncSession = Depends(get_session)):
+    from app.config.settings import get_settings as _settings
+    from app.services import telegram_webapp as tw
+
+    if not TELEGRAM_LIMITER.allow(_ip(request) or "?"):
+        raise ApiError(429, "rate_limited", "Too many attempts; wait a few minutes.")
+    try:
+        token, tg_user = await tw.sign_in(session, _settings(), body.init_data)
+    except tw.WebAppError as exc:
+        await accounts.audit(session, "telegram", "telegram_login_failed", target=str(exc)[:80], ip=_ip(request))
+        raise ApiError(401, "unauthorized", str(exc)) from exc
+    await accounts.audit(session, f"tg{tg_user['id']}", "telegram_login", ip=_ip(request))
+    return ok({"token": token, "token_type": "Bearer", "expires_in_days": tw.SESSION_DAYS, "telegram_user": {"id": tg_user["id"], "username": tg_user.get("username")}})
+
+
 @public.post("/register", status_code=201, summary="Self-service sign-up (only when REGISTRATION_ENABLED=true)")
 async def register(body: RegisterIn, request: Request, session: AsyncSession = Depends(get_session)):
     if not get_settings().registration_enabled:
