@@ -658,6 +658,30 @@ class TokenSnapshot(Base):
     __table_args__ = (Index("ix_ts_token", "chain", "token_address", "at"),)
 
 
+class ChainTrade(Base):
+    """One DEX trade of a wallet on a chain without GMGN data (Elysium), from GeckoTerminal's per-pool trade feed."""
+
+    __tablename__ = "chain_trades"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trade_id: Mapped[str] = mapped_column(String(200), unique=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    pool: Mapped[str] = mapped_column(String(80))
+    token_address: Mapped[str] = mapped_column(String(120))
+    token_symbol: Mapped[str | None] = mapped_column(String(60))
+    wallet: Mapped[str] = mapped_column(String(80))
+    side: Mapped[str] = mapped_column(String(4))  # buy | sell (of token_address)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(38, 12))
+    amount_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    price_usd: Mapped[Decimal | None] = mapped_column(Numeric(38, 18))
+    block: Mapped[int | None] = mapped_column(BigInteger)
+    tx_hash: Mapped[str | None] = mapped_column(String(80))
+    traded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        Index("ix_ct_token", "chain", "token_address", "traded_at"),
+        Index("ix_ct_wallet", "chain", "wallet", "traded_at"),
+    )
+
+
 class FeedSnapshot(Base):
     """Latest computed feed (e.g. hot tokens) shared between worker and API."""
 

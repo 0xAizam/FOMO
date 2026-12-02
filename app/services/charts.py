@@ -136,6 +136,23 @@ def multi_timeframe(analyses: dict[str, dict[str, Any]]) -> str:
     return f"{verdict} {parts}."
 
 
+async def _elysium_candles(address: str, resolution: str) -> list[dict[str, float]]:
+    from app.providers.gmgn import GmgnProviderError
+    from app.providers.public_markets import PublicMarkets
+
+    public = PublicMarkets()
+    try:
+        pools = await public.gecko_token_pools("elysium", address)
+        if not pools or not pools[0].get("pool"):
+            raise GmgnProviderError("no Elysium pool listed for this token")
+        candles = await public.gecko_ohlcv("elysium", pools[0]["pool"], resolution, address, limit=WANTED_CANDLES)
+    finally:
+        await public.aclose()
+    if candles is None:
+        raise GmgnProviderError("GeckoTerminal did not return candles")
+    return candles
+
+
 async def get_chart(client: GmgnClient, chain: str, address: str, resolution: str = "5m") -> dict[str, Any]:
     """Candles + analysis for one timeframe (cached briefly)."""
     if resolution not in RES_SECONDS:
@@ -145,10 +162,13 @@ async def get_chart(client: GmgnClient, chain: str, address: str, resolution: st
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
         return cached[1]
     now = int(time.time())
-    rows = await client.market_kline(
-        chain, address, resolution, since=now - WANTED_CANDLES * RES_SECONDS[resolution], until=now,
-    )
-    candles = normalize_candles(rows)
+    if chain == "elysium":  # no GMGN candles for Elysium: the token's deepest pool on GeckoTerminal, in USD
+        candles = await _elysium_candles(address, resolution)
+    else:
+        rows = await client.market_kline(
+            chain, address, resolution, since=now - WANTED_CANDLES * RES_SECONDS[resolution], until=now,
+        )
+        candles = normalize_candles(rows)
     result = {"chain": chain, "address": address, "resolution": resolution,
               "candles": candles, "analysis": analyze_candles(candles)}
     _cache[key] = (time.monotonic(), result)

@@ -91,9 +91,9 @@ def test_dexscreener_boosts_profiles_and_the_first_pass_is_not_called_fresh(env)
 def test_followed_posts_are_sampled_and_their_growth_raises_the_score(env):
     async def run(session):
         async with transport({"111": (100, 10)}) as c:
-            post = await svc.add_post(session, c, "https://x.com/alpha/status/111", "sol", TOK)
+            post = await svc.add_post(session, c, "https://x.com/alpha/status/111", "sol", TOK, now=NOW)
             with pytest.raises(ValueError, match="already"):
-                await svc.add_post(session, c, "https://x.com/alpha/status/111", "sol", TOK)
+                await svc.add_post(session, c, "https://x.com/alpha/status/111", "sol", TOK, now=NOW)
             with pytest.raises(ValueError, match="not a link"):
                 await svc.add_post(session, c, "https://example.com", "sol", TOK)
             with pytest.raises(ValueError, match="did not serve"):
@@ -114,7 +114,7 @@ def test_followed_posts_are_sampled_and_their_growth_raises_the_score(env):
 def test_a_post_that_disappears_is_marked_unavailable_not_deleted(env):
     async def run(session):
         async with transport({"222": (5, 0)}) as c:
-            await svc.add_post(session, c, "https://x.com/a/status/222", "sol", TOK)
+            await svc.add_post(session, c, "https://x.com/a/status/222", "sol", TOK, now=NOW)
         async with transport({}, gone=("222",)) as c:
             await svc.sample_posts(session, c, NOW + timedelta(hours=2), min_gap_minutes=0)
         return (await svc.ranking(session, NOW))["items"][0]["tweets"][0]["status"]
@@ -145,7 +145,7 @@ def test_telegram_hype_messages_in_both_languages_label_paid_promotion():
 
     data = {"sources": {"dexscreener": True, "gmgn_searches": False, "x_posts": False}, "items": [
         {"chain": "sol", "address": TOK, "symbol": "NEWT", "score": 38.0, "level": "medium",
-         "evidence": ["100 active DexScreener boosts (paid promotion, not organic)", "#2 in GMGN's hot searches right now", "links: twitter, website"]}]}
+         "evidence": ["DexScreener boost amount 100 (paid promotion, not organic)", "#2 in GMGN's hot searches right now", "links: twitter, website"]}]}
     en = format_hype(data)
     assert "TOKEN HYPE" in en and "NEWT" in en and "paid promotion" in en and "✅ DexScreener" in en and "❌ GMGN searches" in en and "X API key" in en
     fa = format_hype_fa(data)

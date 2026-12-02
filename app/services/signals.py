@@ -159,9 +159,19 @@ async def evaluate_pending(session: AsyncSession, client: GmgnClient, settings: 
             continue
         if _aware(s.detected_at) + timedelta(minutes=10) > now or not s.entry_price:
             continue
+        if s.evaluated_through and _aware(s.evaluated_through) >= _aware(s.detected_at) + timedelta(seconds=SIGNAL_HORIZONS["7d"]):
+            s.status = "complete"  # every horizon that can be measured already was: stop re-reading it
+            continue
         todo[(s.chain, s.token_address)].append(s)
     requests = updated = 0
-    for (chain, token), signals in todo.items():
+    epoch = datetime.fromtimestamp(0, UTC)
+
+    def staleness(item: tuple[tuple[str, str], list[Signal]]) -> datetime:
+        # the token whose last attempt is oldest goes first (never tried = its creation time). Oldest-signal-first let two old
+        # partial signals take the whole budget every pass, so newer signals were never checked and expired as "nodata".
+        return min((_aware(s.updated_at) if s.updated_at else epoch) for s in item[1])
+
+    for (chain, token), signals in sorted(todo.items(), key=staleness):
         if requests >= budget:
             break
         if chain not in settings.gmgn_chain_list:
@@ -174,6 +184,8 @@ async def evaluate_pending(session: AsyncSession, client: GmgnClient, settings: 
         except GmgnProviderError as exc:
             if "rate limit" in str(exc).lower() or "queue is full" in str(exc).lower():
                 break
+            for s in signals:
+                s.updated_at = now  # tried: move it behind the others
             continue
         for s in signals:
             outcome = evaluate_outcome(_aware(s.detected_at).timestamp(), float(s.entry_price), candles, now.timestamp(), seconds,

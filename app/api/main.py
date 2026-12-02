@@ -384,7 +384,7 @@ def _gmgn_client(settings):
 @app.get("/token/inspect")
 async def token_inspect(
     address: str = Query(..., min_length=20, max_length=64),
-    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable|elysium)$"),
 ):
     """Look up any contract: safety verdict, holder count, who holds it and how they got it."""
     from app.providers.gmgn import GmgnProviderError
@@ -417,7 +417,7 @@ async def _chart_target(address: str, chain: str, symbol: str | None) -> tuple[s
 @app.get("/token/chart")
 async def token_chart(
     address: str = Query(..., min_length=20, max_length=64),
-    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable|elysium)$"),
     resolution: str = Query("5m", pattern="^(1m|5m|15m|1h|4h)$"),
     symbol: str | None = Query(None, max_length=40),
 ):
@@ -440,7 +440,7 @@ async def token_chart(
 @app.get("/token/chart.png")
 async def token_chart_png(
     address: str = Query(..., min_length=20, max_length=64),
-    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable|elysium)$"),
     resolution: str = Query("5m", pattern="^(1m|5m|15m|1h|4h)$"),
     symbol: str | None = Query(None, max_length=40),
 ):

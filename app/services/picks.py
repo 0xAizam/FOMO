@@ -34,6 +34,7 @@ MAX_OPEN = 12
 MAX_NEW_PER_PASS = 3
 REPEAT_AFTER = timedelta(hours=24)
 MAX_PRICE_AGE = timedelta(minutes=20)
+FRESH_ENTRY_AGE = timedelta(minutes=5)
 
 
 async def get_model(session: AsyncSession) -> dict[str, Any]:
@@ -130,6 +131,7 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
     for _, f in ranked[:4]:                                          # only the shortlist costs live requests
         if stats["created"] >= MAX_NEW_PER_PASS or len(open_picks) + stats["created"] >= MAX_OPEN:
             break
+        live_price = None
         if client is not None:
             try:
                 from app.services.inspector import inspect_token
@@ -137,8 +139,18 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
                 report = await inspect_token(client, settings, f["token_address"], f["chain"])
                 engine = await intel.token_risk_engine(session, report, now)
                 f["risk_score"], f["risk_level"] = engine["overall"], engine["level"]
+                live_price = _f(report.get("price_usd"))
             except Exception as exc:
                 LOGGER.debug("pick risk check unavailable: %s", exc)
+        # The entry must be the price at creation: judging from a snapshot price up to 20 minutes old counted moves that happened
+        # before the pick existed (inflated wins). Live price first; a snapshot price only when it is at most 5 minutes old.
+        if live_price and live_price > 0:
+            f["entry_price"], f["entry_source"] = live_price, "live price at creation"
+        elif now - _aware(at) <= FRESH_ENTRY_AGE:
+            f["entry_source"] = "hot-token snapshot"
+        else:
+            stats["stale_price"] = stats.get("stale_price", 0) + 1
+            continue
         if pk.gate(f):
             stats["blocked"] += 1
             continue
@@ -183,16 +195,22 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
     for (chain, token), group in ordered:
         if requests >= budget:
             break
-        if chain not in settings.gmgn_chain_list:
-            continue
         first = min(_aware(p.created_at) for p in group)
         name, seconds, until = _plan(first, now, max(p.horizon_hours for p in group))
-        requests += 1
-        try:
-            candles = normalize_candles(await client.market_kline(chain, token, name, since=int(first.timestamp()), until=until))
-        except GmgnProviderError as exc:
-            if "rate limit" in str(exc).lower() or "queue is full" in str(exc).lower():
-                break
+        candles = None
+        if chain in settings.gmgn_chain_list:
+            requests += 1
+            try:
+                candles = normalize_candles(await client.market_kline(chain, token, name, since=int(first.timestamp()), until=until))
+            except GmgnProviderError as exc:
+                if "rate limit" in str(exc).lower() or "queue is full" in str(exc).lower():
+                    break
+        if candles is None:
+            # no price data at all: once the horizon is 12 hours past, close it as "nodata" so it stops holding an open slot
+            for p in group:
+                if p.evaluated_through is None and now >= _aware(p.created_at) + timedelta(hours=p.horizon_hours + 12) and apply_evaluation(p, [], seconds, now):
+                    closed += 1
+                    just_closed.append(p)
             continue
         for p in group:
             if apply_evaluation(p, candles, seconds, now):

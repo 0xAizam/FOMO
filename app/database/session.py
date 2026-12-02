@@ -17,7 +17,7 @@ if settings.database_url.startswith("sqlite"):
     @event.listens_for(engine.sync_engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, _record) -> None:
         cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA busy_timeout = 15000")
+        cursor.execute("PRAGMA busy_timeout = 45000")  # background writers overlap; waiting beats failing a whole pass
         cursor.execute("PRAGMA journal_mode = WAL")
         cursor.close()
 

@@ -79,7 +79,7 @@ async def refresh_wallet_positions(session: AsyncSession, wallet: Wallet, now: d
     exits: dict[str, list[EarlyEntry]] = {}
     for e in early:
         (entries if e.kind == "entry" else exits).setdefault(e.token_address, []).append(e)
-    stored = {(p.token_address, _aware(p.opened_at).timestamp()): p for p in (await session.scalars(select(TraderPosition).where(
+    stored = {(p.token_address, int(_aware(p.opened_at).timestamp())): p for p in (await session.scalars(select(TraderPosition).where(
         TraderPosition.chain == wallet.chain, TraderPosition.wallet == wallet.address))).all()}
     merged = []
     for pos in positions:
@@ -90,12 +90,13 @@ async def refresh_wallet_positions(session: AsyncSession, wallet: Wallet, now: d
         result = tq.evaluate_position(pos, series.get(pos["token"], []), now.timestamp(), peak, low, "candles")
         item = {**pos, **result}
         merged.append(item)
-        key = (pos["token"], pos["opened_ts"])
+        key = (pos["token"], int(pos["opened_ts"]))  # whole seconds: float noise made known rows look new and hit the UNIQUE index
         row = stored.get(key)
         if row is None:
             row = TraderPosition(chain=wallet.chain, wallet=wallet.address, token_address=pos["token"],
-                                 opened_at=datetime.fromtimestamp(pos["opened_ts"], UTC))
+                                 opened_at=datetime.fromtimestamp(int(pos["opened_ts"]), UTC))
             session.add(row)
+            stored[key] = row
         row.token_symbol, row.closed_at = pos["symbol"], datetime.fromtimestamp(pos["closed_ts"], UTC)
         row.cost_usd, row.proceeds_usd, row.pnl_usd = _dec(pos["cost"]), _dec(pos["proceeds"]), _dec(pos["pnl"])
         row.roi = _dec(pos["roi"]) if pos["roi"] is not None else None

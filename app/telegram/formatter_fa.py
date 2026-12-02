@@ -221,7 +221,7 @@ def format_hype_fa(data: dict[str, Any], limit: int = 8) -> str:
         name = escape(str(i.get("symbol") or short(i["address"])))
         lines += ["", f"{icon.get(i['level'], '•')} <b>{name}</b> {CHAIN_EMOJI.get(i['chain'], '')}<i>{escape(i['chain'])}</i> · هایپ <b>{i['score']:.0f}</b> ({level.get(i['level'], '')})"]
         for e in i["evidence"][:3]:
-            e = re.sub(r"(\d+) active DexScreener boosts \(paid promotion, not organic\)", r"\1 بوست فعال DexScreener (تبلیغ پولی، نه ارگانیک)", e)
+            e = re.sub(r"DexScreener boost amount (\d+) \(paid promotion, not organic\)", r"مقدار بوست DexScreener: \1 (تبلیغ پولی، نه ارگانیک)", e)
             e = re.sub(r"first seen in the boost feed in the last 3 hours", "در ۳ ساعت گذشته برای اولین بار در فید بوست دیده شد", e)
             e = re.sub(r"#(\d+) in GMGN's hot searches right now", r"رتبه \1 در جستجوهای داغ GMGN همین حالا", e)
             e = re.sub(r"(\d+) tracked X post\(s\): about ([\d,]+) engagement/hour, ([\d,]+) in total", r"\1 پست دنبال‌شده X: حدود \2 تعامل در ساعت، مجموع \3", e)

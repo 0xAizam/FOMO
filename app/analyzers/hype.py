@@ -43,7 +43,7 @@ def score_hype(entry: dict[str, Any]) -> dict[str, Any]:
     if boosts:
         pts = min(30.0, 10.0 * math.log2(1 + boosts / 10))
         parts.append({"source": "paid_promotion", "points": round(pts, 1), "max": 30})
-        evidence.append(f"{boosts} active DexScreener boosts (paid promotion, not organic)")
+        evidence.append(f"DexScreener boost amount {boosts} (paid promotion, not organic)")
     fresh = entry.get("fresh_boost_hours")
     if fresh is not None and fresh <= 3:
         parts.append({"source": "fresh_promotion", "points": 8.0, "max": 8})

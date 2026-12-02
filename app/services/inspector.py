@@ -293,6 +293,74 @@ def _is_rate_limit(exc: Exception) -> bool:
     return "rate limit" in str(exc).lower() or "queue is full" in str(exc).lower()
 
 
+async def _is_elysium(address: str) -> bool:
+    found = await resolve_token(address)
+    return bool(found and found.get("chain") == "elysium")
+
+
+async def inspect_elysium(settings: Settings, address: str) -> dict[str, Any]:
+    """Report for an Elysium token. GMGN has no Elysium data, so it is built from GeckoTerminal (price, liquidity, volume, pools)
+    and the Elyscan explorer (name, supply, holder count). There is no holder list and no security scan for this chain: the
+    verdict says so instead of passing the token."""
+    from app.providers.elysium import ElysiumClient, ElysiumError
+
+    public = PublicMarkets()
+    try:
+        pools = await public.gecko_token_pools("elysium", address) or []
+    finally:
+        await public.aclose()
+    meta: dict[str, Any] = {}
+    meta_error = None
+    if settings.elyscan_api_key:
+        ely = ElysiumClient(settings.elyscan_api_key)
+        try:
+            meta = await ely.token(address) or {}
+        except ElysiumError as exc:
+            meta_error = str(exc)[:120]
+        finally:
+            await ely.aclose()
+    else:
+        meta_error = "ELYSCAN_API_KEY is not set"
+    if not pools and not meta:
+        raise GmgnProviderError(f"Token not found on Elysium ({meta_error or 'no pools listed'})")
+    top = pools[0] if pools else {}
+    decimals = int(meta.get("decimals") or 18)
+    supply = _num(meta.get("totalSupply"))
+    supply = supply / 10 ** decimals if supply is not None else None
+    price = top.get("price_usd")
+    gecko_cap = top.get("market_cap_usd")
+    holders = int(meta["holders"]) if str(meta.get("holders") or "").isdigit() else None
+    gate = evaluate("elysium", {"liquidity_usd": sum(p.get("liquidity_usd") or 0 for p in pools) or None}, settings)
+    reasons = ["Elysium: no GMGN security scan (honeypot, taxes, mint) and no holder list exist for this chain - check the contract manually"]
+    report = {
+        "chain": "elysium", "address": meta.get("address") or address, "name": meta.get("name"), "symbol": meta.get("symbol") or top.get("symbol"),
+        "logo": None, "launchpad": None, "created_at": top.get("created_at"), "price_usd": price,
+        "market_cap_usd": gecko_cap or (price * supply if price and supply else None),
+        "liquidity_usd": sum(p.get("liquidity_usd") or 0 for p in pools) or None,
+        "volume_24h_usd": sum(p.get("volume_usd") or 0 for p in pools) or None,
+        "fdv_usd": price * supply if price and supply else None,
+        "activity_24h": {"buys": sum(p.get("buys_24h") or 0 for p in pools) or None, "sells": sum(p.get("sells_24h") or 0 for p in pools) or None,
+                         "buy_volume_usd": None, "sell_volume_usd": None},
+        "change": {"5m": top.get("change_5m"), "1h": top.get("change_1h")},
+        "holder_count": holders,
+        "stats": {k: None for k in ("top_10_holder_rate", "bot_degen_rate", "fresh_wallet_rate", "creator_hold_rate", "bundler_trader_rate")},
+        "links": {},
+        "security": {},
+        "gate": {"status": gate.status, "reasons": gate.reasons},
+        "holders": None,
+        "holders_error": "Elysium: the explorer API gives the holder count only, not the holder list",
+        "pools": [{"pool": p.get("pool"), "dex": p.get("dex"), "liquidity_usd": p.get("liquidity_usd"), "volume_24h_usd": p.get("volume_usd")} for p in pools[:8]],
+        "sources": ["GeckoTerminal pools"] + (["Elyscan token summary"] if meta else []),
+        "notes": ([f"Elyscan unavailable: {meta_error}"] if meta_error else []) + ["see the Elysium tab for wallet flow, holder growth and traders"],
+    }
+    verdict = overall_verdict(report["gate"], None)
+    verdict["reasons"] = reasons + [r for r in verdict["reasons"] if r != "holder data unavailable"]
+    if verdict["level"] == "clear":
+        verdict.update(level="caution", label="CAUTION - check manually")
+    report["verdict"] = verdict
+    return report
+
+
 async def _find_chain(client: GmgnClient, address: str, settings: Settings) -> tuple[str, dict[str, Any]]:
     kind = address_kind(address)
     if kind == "sol":
@@ -326,6 +394,10 @@ async def inspect_token(
     cached = _cache.get((chain or "auto", address.lower()))
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
         return cached[1]
+    if chain == "elysium" or (not chain or chain == "auto") and address_kind(address) == "evm" and await _is_elysium(address):
+        report = await inspect_elysium(settings, address)
+        _cache[("elysium", address.lower())] = _cache[(chain or "auto", address.lower())] = (time.monotonic(), report)
+        return report
     if chain and chain != "auto":
         info = await client.token_info(chain, address)
     else:

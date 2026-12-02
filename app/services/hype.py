@@ -95,7 +95,7 @@ async def collect_dex(client: httpx.AsyncClient) -> tuple[dict[str, dict[str, An
     return out, answered
 
 
-async def add_post(session: AsyncSession, client: httpx.AsyncClient, url: str, chain: str, token: str) -> HypePost:
+async def add_post(session: AsyncSession, client: httpx.AsyncClient, url: str, chain: str, token: str, now: datetime | None = None) -> HypePost:
     """Start following an X post for a token. Raises ValueError with a clear reason when the link or the post is unusable."""
     parsed = parse_tweet_url(url)
     if not parsed:
@@ -110,7 +110,7 @@ async def add_post(session: AsyncSession, client: httpx.AsyncClient, url: str, c
     data = await fetch_tweet(client, tweet_id)
     if data is None:
         raise ValueError("X did not serve that post (deleted, protected, or the public embed is blocked from this network).")
-    now = datetime.now(UTC)
+    now = now or datetime.now(UTC)
     posted = None
     try:
         posted = datetime.fromisoformat(str(data["posted_at"]).replace("Z", "+00:00")) if data.get("posted_at") else None

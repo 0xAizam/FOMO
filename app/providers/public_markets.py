@@ -10,6 +10,7 @@ list and never raises, so the GMGN pipeline keeps working on its own.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any
@@ -77,6 +78,38 @@ def parse_gecko_pool(chain: str, pool: dict[str, Any], rank: int) -> dict[str, A
         "created_at": attrs.get("pool_created_at"),
         "rank": rank,
     }
+
+
+MAJOR_SYMBOLS = {"USDC", "USDT", "USDT0", "USDE", "DAI", "WHYPE", "HYPE", "WETH", "ETH", "WBTC", "BTC", "WBNB", "BNB", "WSOL", "SOL", "USD"}
+
+
+def parse_gecko_pool_subject(chain: str, pool: dict[str, Any], rank: int) -> dict[str, Any] | None:
+    """Like :func:`parse_gecko_pool`, but when the pool is X / major (USDC, WHYPE, ...) the token of interest is the other side:
+    a pool called "USDC / FOO" is a market in FOO, so FOO is the row, priced from the quote side."""
+    attrs = pool.get("attributes") or {}
+    rels = pool.get("relationships") or {}
+    symbols = [part.strip() for part in str(attrs.get("name") or "").split("/")]
+    base_symbol = symbols[0].upper() if symbols else ""
+    quote_symbol = symbols[1].split()[0].upper() if len(symbols) > 1 and symbols[1].split() else ""
+    row = parse_gecko_pool(chain, pool, rank)
+    if row is None:
+        return None
+    if base_symbol in MAJOR_SYMBOLS and quote_symbol and quote_symbol not in MAJOR_SYMBOLS:
+        quote = (rels.get("quote_token") or {}).get("data") or {}
+        token_id = str(quote.get("id") or "")
+        address = token_id.split("_", 1)[1] if "_" in token_id else None
+        if not address:
+            return None
+        row["address"], row["symbol"] = address, symbols[1].split()[0]
+        row["price_usd"] = _num(attrs.get("quote_token_price_usd"))
+    elif base_symbol in MAJOR_SYMBOLS and (not quote_symbol or quote_symbol in MAJOR_SYMBOLS):
+        return None  # a pool of two majors: no token to follow
+    day = (attrs.get("transactions") or {}).get("h24") or {}
+    row["pool"] = str(attrs.get("address") or "").lower() or None
+    row["dex"] = (((rels.get("dex") or {}).get("data") or {}).get("id"))
+    row["buys_24h"], row["sells_24h"] = day.get("buys"), day.get("sells")
+    row["buyers_24h"], row["sellers_24h"] = day.get("buyers"), day.get("sellers")
+    return row
 
 
 def parse_dexscreener_pair(chain: str, pair: dict[str, Any]) -> dict[str, Any] | None:
@@ -219,6 +252,68 @@ class PublicMarkets:
             if len(rows) >= limit:
                 break
         return rows
+
+    async def gecko_catalog(self, chain: str, pages: int = 10, new_pages: int = 3) -> list[dict[str, Any]]:
+        """Every token GeckoTerminal lists for the network: the biggest pools (up to ``pages`` x 20) plus the newest ones.
+        One row per token (its deepest pool), so a chain without GMGN data still gets a complete token list."""
+        network = GECKO_NETWORKS.get(chain)
+        if not network:
+            return []
+        best: dict[str, dict[str, Any]] = {}
+        for kind, count in (("pools", pages), ("new_pools", new_pages)):
+            for page in range(1, count + 1):
+                payload = await self._get(f"{GECKO_BASE}/networks/{network}/{kind}", page=page)
+                pools = payload.get("data") if isinstance(payload, dict) else None
+                if not pools:
+                    break
+                for index, pool in enumerate(pools, start=1):
+                    row = parse_gecko_pool_subject(chain, pool, (page - 1) * 20 + index) if isinstance(pool, dict) else None
+                    if row is None:
+                        continue
+                    key = row["address"].lower()
+                    if key not in best or (row.get("liquidity_usd") or 0) > (best[key].get("liquidity_usd") or 0):
+                        best[key] = row
+                await asyncio.sleep(2.2)  # the free tier allows about 30 requests a minute
+        return sorted(best.values(), key=lambda r: -(r.get("liquidity_usd") or 0))
+
+    async def gecko_token_pools(self, chain: str, address: str) -> list[dict[str, Any]] | None:
+        """Every pool of one token, as rows seen from that token (deepest first). None when the feed did not answer."""
+        network = GECKO_NETWORKS.get(chain)
+        if not network:
+            return None
+        payload = await self._get(f"{GECKO_BASE}/networks/{network}/tokens/{address}/pools")
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            return None
+        rows = [r for r in (parse_gecko_pool_subject(chain, p, i) for i, p in enumerate(payload["data"], start=1) if isinstance(p, dict)) if r]
+        rows = [r for r in rows if r["address"].lower() == address.lower()]
+        return sorted(rows, key=lambda r: -(r.get("liquidity_usd") or 0))
+
+    async def gecko_ohlcv(self, chain: str, pool: str, resolution: str, token: str, limit: int = 300) -> list[dict[str, float]] | None:
+        """USD candles of ``token`` in one pool ({t, o, h, l, c, v}, oldest first). None when the feed did not answer."""
+        network = GECKO_NETWORKS.get(chain)
+        frames = {"1m": ("minute", 1), "5m": ("minute", 5), "15m": ("minute", 15), "1h": ("hour", 1), "4h": ("hour", 4)}
+        if not network or resolution not in frames:
+            return None
+        frame, aggregate = frames[resolution]
+        payload = await self._get(f"{GECKO_BASE}/networks/{network}/pools/{pool}/ohlcv/{frame}", aggregate=aggregate, limit=limit, currency="usd", token=token)
+        rows = (((payload or {}).get("data") or {}).get("attributes") or {}).get("ohlcv_list") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return None
+        out = []
+        for r in rows:
+            if isinstance(r, list) and len(r) >= 6 and all(_num(x) is not None for x in r[:5]) and _num(r[2]) >= _num(r[3]):
+                out.append({"t": int(_num(r[0])), "o": _num(r[1]), "h": _num(r[2]), "l": _num(r[3]), "c": _num(r[4]), "v": _num(r[5]) or 0.0})
+        return sorted(out, key=lambda c: c["t"])
+
+    async def gecko_trades(self, chain: str, pool: str, min_usd: float = 100) -> list[dict[str, Any]] | None:
+        """The pool's last 300 trades above ``min_usd`` (wallet, direction, tokens, USD). None when the feed did not answer."""
+        network = GECKO_NETWORKS.get(chain)
+        if not network or not pool:
+            return None
+        payload = await self._get(f"{GECKO_BASE}/networks/{network}/pools/{pool}/trades", trade_volume_in_usd_greater_than=min_usd)
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            return None
+        return [{"id": t.get("id"), **(t.get("attributes") or {})} for t in payload["data"] if isinstance(t, dict)]
 
     async def dexscreener_boosted(self, chains: list[str], limit: int = 20) -> list[dict[str, Any]]:
         """Most-boosted tokens (paid promotion) on the requested chains, enriched

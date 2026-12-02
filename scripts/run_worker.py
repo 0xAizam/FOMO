@@ -68,9 +68,13 @@ async def picks_loop(settings, hub, client) -> None:
 
             async with SessionLocal() as session:
                 if client is not None:
-                    done = await _picks.evaluate_open(session, client, settings, 14, notifier=hub)
-                    if done["closed"]:
-                        LOGGER.info("Radar picks: %s closed and learned from", done["closed"])
+                    try:  # a failed evaluation (e.g. a locked database) must not also skip the search for new picks
+                        done = await _picks.evaluate_open(session, client, settings, 14, notifier=hub)
+                        if done["closed"]:
+                            LOGGER.info("Radar picks: %s closed and learned from", done["closed"])
+                    except Exception:
+                        await session.rollback()
+                        LOGGER.exception("picks evaluation failed; retrying next minute")
                 if time.monotonic() - last_new >= 180:
                     made = await _picks.generate(session, settings, client=client, notifier=hub)
                     last_new = time.monotonic()
@@ -81,6 +85,43 @@ async def picks_loop(settings, hub, client) -> None:
         except Exception:
             LOGGER.exception("picks loop failed; retrying")
         await asyncio.sleep(60)
+
+
+async def catalog_loop(settings) -> None:
+    """Full token list of the chains GMGN does not cover (Elysium), every 10 minutes."""
+    from app.providers.public_markets import PublicMarkets
+    from app.services import chain_catalog as _catalog
+
+    if not _catalog.catalog_chains(settings):
+        return
+    from app.providers.elysium import ElysiumClient
+    from app.services import elysium as _ely
+
+    public = PublicMarkets()
+    ely_client = ElysiumClient(settings.elyscan_api_key)
+    last_onchain = 0.0
+    try:
+        while True:
+            try:
+                async with SessionLocal() as session:
+                    counts = await _catalog.refresh(session, public, settings)
+                    LOGGER.info("Chain catalog: %s", ", ".join(f"{c} {n} tokens" for c, n in counts.items()))
+                    if "elysium" in counts:
+                        rows = await _ely.catalog_rows(session)
+                        tr = await _ely.refresh_trades(session, public, rows)
+                        LOGGER.info("Elysium trades: %s pools read, %s new trades, %s failed", tr["pools"], tr["new"], tr["failed"])
+                        if settings.elyscan_api_key and time.monotonic() - last_onchain >= 1800:
+                            oc = await _ely.refresh_onchain(session, ely_client, rows)
+                            LOGGER.info("Elysium on-chain: %s token summaries, %s failed, rpc ok=%s", oc["tokens"], oc["failed"], oc["rpc_ok"])
+                            last_onchain = time.monotonic()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("chain catalog refresh failed; retrying")
+            await asyncio.sleep(600)
+    finally:
+        await public.aclose()
+        await ely_client.aclose()
 
 
 async def hype_loop(client) -> None:
@@ -99,6 +140,9 @@ async def hype_loop(client) -> None:
         except Exception:
             LOGGER.exception("hype refresh failed; retrying")
         await asyncio.sleep(600)
+
+
+CYCLE_LIMIT = 1200  # seconds
 
 
 async def run() -> None:
@@ -124,6 +168,7 @@ async def run() -> None:
     fomo_site = FomoSiteService(settings) if settings.fomo_site_enabled else None
     picks_task = asyncio.create_task(picks_loop(settings, hub, gmgn_client)) if settings.signals_enabled else None
     hype_task = asyncio.create_task(hype_loop(gmgn_client))
+    catalog_task = asyncio.create_task(catalog_loop(settings))
     await ensure_schema()  # Alembic migrations, never create_all
     last_onchain_scan = 0.0
     last_gmgn_enrich = 0.0
@@ -149,7 +194,8 @@ async def run() -> None:
     wallet_sync = WalletSync()
     last_fomo_site = 0.0
     try:
-        while True:
+        async def cycle() -> None:
+            nonlocal last_onchain_scan, last_gmgn_enrich, last_smart_money, last_discovery, last_watchlist, last_signals, last_wallets, last_performance, last_clusters, last_signal_scan, last_lifecycle, last_health, last_traders, last_snapshots, last_beat, loop_started, last_signal_eval, last_fomo_site
             # Every stage runs inside its own try/except: a hung or failing
             # GMGN call (or the provider) must never kill the loop — a dead
             # loop silently froze alerts and all market feeds for hours.
@@ -166,6 +212,7 @@ async def run() -> None:
                         ).collect_leaderboard(session)
                         await session.commit()
                     except Exception:
+                        await session.rollback()  # a failed flush must not poison the stages after it
                         LOGGER.exception("leaderboard collection failed; retrying next cycle")
                 # GMGN stages run BEFORE the slow on-chain scan: the scan walks
                 # 50 wallets across 3 chains and can take 15+ minutes with
@@ -180,6 +227,7 @@ async def run() -> None:
                                 sm["fetched"], sm["new_trades"], sm["tokens"], sm["alerts"], sm["errors"],
                             )
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("smart-money refresh failed; skipping this window")
                         last_smart_money = time.monotonic()
                         await session.commit()
@@ -194,6 +242,7 @@ async def run() -> None:
                             found["unsafe_hidden"], found["unverified_hidden"],
                         )
                     except Exception:
+                        await session.rollback()  # a failed flush must not poison the stages after it
                         LOGGER.exception("discovery refresh failed; skipping this window")
                     last_discovery = time.monotonic()
                     await session.commit()
@@ -207,6 +256,7 @@ async def run() -> None:
                                 summary["saved_balances"], summary["errors"],
                             )
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("GMGN enrichment failed; skipping this window")
                         last_gmgn_enrich = time.monotonic()
                 if gmgn_client is not None:
@@ -219,6 +269,7 @@ async def run() -> None:
                                 watched["moved"], watched["errors"],
                             )
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("watchlist refresh failed; skipping this window")
                         last_watchlist = time.monotonic()
                     if time.monotonic() - last_signals >= 20:
@@ -230,6 +281,7 @@ async def run() -> None:
                                     sig["checked"], sig["signals"], sig["errors"],
                                 )
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("watch-signal scan failed; skipping this window")
                         last_signals = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_wallets >= 20:
@@ -242,6 +294,7 @@ async def run() -> None:
                                     wres["requests"], wres["wallets"], wres["trades"], eres["created"], eres["updated"],
                                 )
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("wallet intelligence pass failed; skipping this window")
                         last_wallets = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_traders >= 1800:
@@ -252,6 +305,7 @@ async def run() -> None:
                             if tres["profiles"]:
                                 LOGGER.info("Good-trader database: %s profiles refreshed, %s qualify", tres["profiles"], tres["qualifying"])
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("trader database pass failed; skipping this window")
                         last_traders = time.monotonic()
                     if time.monotonic() - last_snapshots >= 300:
@@ -262,12 +316,14 @@ async def run() -> None:
                             if snap["added"]:
                                 LOGGER.info("Token history: %s snapshots recorded, %s old ones pruned", snap["added"], snap["pruned"])
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("token history recording failed; skipping this window")
                         last_snapshots = time.monotonic()
                     if time.monotonic() - last_health >= 15:
                         try:
                             await _provider_health.publish(session)
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.debug("provider health publish failed", exc_info=True)
                         last_health = time.monotonic()
                     if time.monotonic() - last_lifecycle >= 600:
@@ -278,6 +334,7 @@ async def run() -> None:
                             if rec["recorded"]:
                                 LOGGER.info("Token lifecycle: %s stage changes recorded (%s tokens checked)", rec["recorded"], rec["checked"])
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("lifecycle recording failed; skipping this window")
                         last_lifecycle = time.monotonic()
                     if settings.signals_enabled and time.monotonic() - last_signal_scan >= 60:
@@ -288,6 +345,7 @@ async def run() -> None:
                             if found["created"]:
                                 LOGGER.info("Consensus signals: %s new of %s candidate tokens", found["created"], found["candidates"])
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("signal scan failed; skipping this window")
                         last_signal_scan = time.monotonic()
                     if settings.signals_enabled and time.monotonic() - last_signal_eval >= 30:
@@ -296,6 +354,7 @@ async def run() -> None:
 
                             await _signals.evaluate_pending(session, gmgn_client, settings, settings.signal_eval_budget)
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("signal evaluation failed; skipping this window")
                         last_signal_eval = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_clusters >= 7200:
@@ -305,6 +364,7 @@ async def run() -> None:
                             cres = await _intel.refresh_clusters(session)
                             LOGGER.info("Wallet clusters: %s clusters, %s wallets", cres["clusters"], cres["wallets_in_clusters"])
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("cluster refresh failed; skipping this window")
                         last_clusters = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_performance >= 1800:
@@ -317,6 +377,7 @@ async def run() -> None:
                             for tracked_wallet in tracked:
                                 await compute_performance(session, tracked_wallet)  # one stored row per window per day
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("wallet performance snapshot failed; skipping this window")
                         last_performance = time.monotonic()
                     # Commit immediately: alerts and trades must reach the API
@@ -327,6 +388,7 @@ async def run() -> None:
                     try:
                         await scan_wallets(session, settings)
                     except Exception:
+                        await session.rollback()  # a failed flush must not poison the stages after it
                         LOGGER.exception("on-chain scan failed; skipping this window")
                     last_onchain_scan = time.monotonic()
                     await session.commit()
@@ -339,6 +401,7 @@ async def run() -> None:
                                 f"{item['history_points']}:{item['score_change']}:{item['emerging_status']}",
                             )
                     except Exception:
+                        await session.rollback()  # a failed flush must not poison the stages after it
                         LOGGER.exception("emerging-trader scan failed; skipping this window")
                 if fomo_site is not None and fomo_site.watch_handles():
                     if time.monotonic() - last_fomo_site >= settings.fomo_site_watch_interval_seconds:
@@ -350,6 +413,7 @@ async def run() -> None:
                                 sum(1 for item in refreshed if "error" in item),
                             )
                         except Exception:
+                            await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("fomo-site watch refresh failed; skipping this window")
                         last_fomo_site = time.monotonic()
                         await session.commit()
@@ -358,6 +422,7 @@ async def run() -> None:
                         for event in await provider.get_alerts(50):
                             await alert_service.create_provider_alert(session, event)
                     except Exception:
+                        await session.rollback()  # a failed flush must not poison the stages after it
                         LOGGER.exception("provider alert pull failed; skipping this window")
                 await session.commit()
             if time.monotonic() - last_beat >= 20:
@@ -370,6 +435,27 @@ async def run() -> None:
                     LOGGER.debug("heartbeat failed", exc_info=True)
                 last_beat = time.monotonic()
             loop_started = time.monotonic()
+
+        while True:
+            # Watchdog: one cycle normally takes 5-7 minutes. If it is still running after CYCLE_LIMIT seconds, some await never returned
+            # (a connection that died with the network). Say where it is stuck, cancel it and start the next cycle instead of freezing
+            # every market feed (the hot-token list, and with it the picks, went stale for 1.5 hours once).
+            cycle_task = asyncio.ensure_future(cycle())
+            done, _ = await asyncio.wait({cycle_task}, timeout=CYCLE_LIMIT)
+            if done:
+                try:
+                    cycle_task.result()
+                except Exception:
+                    LOGGER.exception("worker cycle failed; starting the next one")  # a crash here used to end the whole worker
+            else:
+                import io
+
+                where = io.StringIO()
+                cycle_task.print_stack(limit=6, file=where)
+                LOGGER.error("worker cycle stuck for more than %s s; cancelling it. Waiting at:\n%s", CYCLE_LIMIT, where.getvalue())
+                cycle_task.cancel()
+                await asyncio.gather(cycle_task, return_exceptions=True)
+                loop_started = time.monotonic()
             await asyncio.sleep(min(settings.leaderboard_interval_seconds, 10))
     finally:
         if picks_task is not None:
@@ -377,6 +463,8 @@ async def run() -> None:
             await asyncio.gather(picks_task, return_exceptions=True)
         hype_task.cancel()
         await asyncio.gather(hype_task, return_exceptions=True)
+        catalog_task.cancel()
+        await asyncio.gather(catalog_task, return_exceptions=True)
         manager_task.cancel()
         await asyncio.gather(manager_task, return_exceptions=True)
         if bot_task is not None:

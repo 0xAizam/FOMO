@@ -148,15 +148,12 @@ def evaluate_pick(entry_ts: float, levels: dict[str, float], entry: float, candl
         return out
     out["max_price"], out["min_price"], out["final_price"] = max(c["h"] for c in usable), min(c["l"] for c in usable), usable[-1]["c"]
     for c in usable:
-        if c["l"] <= levels["stop"]:                           # the stop wins a tie inside one candle
-            out.update(status="closed", result="stopped", hit_at=c["t"])
-            out["max_price"], out["min_price"] = max(x["h"] for x in usable if x["t"] <= c["t"]), min(x["l"] for x in usable if x["t"] <= c["t"])
-            return out
-        if c["h"] >= levels["target2"]:
-            out.update(status="closed", result="target2", hit_at=c["t"])
-            return out
-        if c["h"] >= levels["target1"]:
-            out.update(status="closed", result="target1", hit_at=c["t"])
+        hit = "stopped" if c["l"] <= levels["stop"] else "target2" if c["h"] >= levels["target2"] else "target1" if c["h"] >= levels["target1"] else None
+        if hit:                                                # the stop wins a tie inside one candle
+            out.update(status="closed", result=hit, hit_at=c["t"])
+            # the path ends at the hit: later candles must not colour the post-mortem or the learned stop
+            seen = [x for x in usable if x["t"] <= c["t"]]
+            out["max_price"], out["min_price"], out["final_price"] = max(x["h"] for x in seen), min(x["l"] for x in seen), c["c"]
             return out
     if now >= end:
         final = out["final_price"]

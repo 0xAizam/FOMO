@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     gmgn_api_key: str | None = None
     gmgn_cli_command: str = "gmgn-cli"
     gmgn_request_timeout_seconds: float = Field(default=60, gt=0)
+    # Elyscan explorer API key for Elysium (holders, supply). Secret: only in the local .env.
+    elyscan_api_key: str | None = None
     gmgn_enrich_interval_seconds: int = Field(default=300, ge=30)
     gmgn_market_interval_seconds: int = Field(default=60, ge=15)
     gmgn_market_cache_seconds: int = Field(default=60, ge=10)

@@ -298,3 +298,40 @@ def test_history_story_endpoint_and_telegram_text(env):
     assert "HISTORY" in text and "stop hit" in text and "1 losses" in text
     res = format_pick_result({**story, "result": "stopped", "realised_return": -0.21, "max_price": 1.02, "min_price": 0.7, "story": story["story"]})
     assert "WHAT HAPPENED" in res and "AFTER THE ENTRY" in res and "AT THE ENTRY" in res
+
+
+def test_a_target_hit_ends_the_path_so_later_dips_do_not_count():
+    lv = pk.plan_levels(1.0, 10)                                              # t1 1.25, stop 0.82
+    path = [candle(0, 1, 1.1, 0.97, 1.05), candle(1, 1.05, 1.3, 1.0, 1.28), candle(2, 1.28, 1.29, 0.5, 0.6)]
+    r = pk.evaluate_pick(1000, lv, 1.0, path, 1000 + 3600, 300)
+    assert r["result"] == "target1" and r["min_price"] == 0.97 and r["max_price"] == 1.3 and r["final_price"] == 1.28
+
+
+def test_entry_price_must_be_fresh_at_creation(env):
+    seed_market(env)
+
+    async def run(session):
+        row = await session.get(FeedSnapshot, "hot_tokens")
+        row.updated_at = NOW - timedelta(minutes=10)                          # fresh enough for the list, too old to be an entry
+        await session.commit()
+        return await svc.generate(session, settings(), NOW)
+
+    out = env.run(run)
+    assert out["created"] == 0 and out.get("stale_price") == 1
+
+
+def test_a_pick_without_any_price_data_closes_as_nodata_after_its_horizon(env):
+    seed_market(env)
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW)
+        pick = (await session.scalars(select(Pick))).one()
+        pick.chain = "elysium"                                                # no candle source for this chain
+        await session.commit()
+        early = await svc.evaluate_open(session, None, settings(), 5, NOW + timedelta(hours=10))
+        late = await svc.evaluate_open(session, None, settings(), 5, NOW + timedelta(hours=61))
+        await session.refresh(pick)
+        return early, late, pick
+
+    early, late, pick = env.run(run)
+    assert early["closed"] == 0 and late["closed"] == 1 and pick.result == "nodata" and late["requests"] == 0

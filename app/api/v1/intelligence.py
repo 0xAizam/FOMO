@@ -77,7 +77,7 @@ async def _inspect(address: str, chain: str | None):
 
 @router.get("/tokens/{address}/risk-engine", summary="Four-group risk assessment (contract, liquidity, holders, smart money)")
 async def token_risk_engine(
-    address: str, chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    address: str, chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable|elysium)$"),
     session: AsyncSession = Depends(get_session),
 ):
     report = await _inspect(address, chain)
@@ -164,7 +164,7 @@ async def lifecycle_history(address: str, chain: str | None = Query(None, patter
 
 @router.get("/tokens/{address}/intelligence", summary="The full token page: info, risk checks, smart money, lifecycle, signals")
 async def token_intelligence(
-    address: str, chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable)$"),
+    address: str, chain: str = Query("auto", pattern="^(auto|sol|bsc|base|eth|robinhood|arc|stable|elysium)$"),
     live: bool = Query(False, description="also read GMGN info / security / holders (costs provider requests)"),
     session: AsyncSession = Depends(get_session),
 ):
