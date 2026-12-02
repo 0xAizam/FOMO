@@ -126,7 +126,7 @@ def evaluate_pick(entry_ts: float, levels: dict[str, float], entry: float, candl
                   horizon_hours: float = HORIZON_HOURS) -> dict[str, Any]:
     """Walk the candles that opened after the entry and closed before ``now``; first level touched decides. No look-ahead."""
     end = entry_ts + horizon_hours * 3600
-    usable = sorted((c for c in candles if c["t"] >= entry_ts and c["t"] + resolution <= now and c["t"] < end), key=lambda c: c["t"])
+    usable = sorted((c for c in candles if c["t"] >= entry_ts and c["t"] + c.get("r", resolution) <= now and c["t"] < end), key=lambda c: c["t"])
     out: dict[str, Any] = {"status": "open", "result": None, "max_price": None, "min_price": None, "final_price": None, "hit_at": None, "candles": len(usable)}
     if not usable:
         if now >= end:

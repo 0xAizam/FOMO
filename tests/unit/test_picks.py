@@ -229,3 +229,20 @@ def test_a_new_pick_and_its_result_are_sent_to_telegram_with_the_token_buttons(e
     assert len(sent) == 2 and sent[0][1] == ("sol", TOK)
     assert "RADAR PICK" in sent[0][0] and "WHY IT QUALIFIES" in sent[0][0] and "good-trader database" in sent[0][0]
     assert "PICK RESULT" in sent[1][0] and "Target 1 reached" in sent[1][0]
+
+
+def test_candle_size_follows_the_age_and_an_open_pick_shows_its_latest_price(env):
+    seed_market(env)
+    assert svc._plan(NOW - timedelta(hours=1), NOW, 48)[:2] == ("1m", 60)
+    assert svc._plan(NOW - timedelta(hours=5), NOW, 48)[:2] == ("5m", 300)
+    assert svc._plan(NOW - timedelta(hours=30), NOW, 48)[:2] == ("15m", 900)
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW)
+        pick = (await session.scalars(select(Pick))).one()
+        t0 = pick.created_at.replace(tzinfo=UTC).timestamp()
+        done = svc.apply_evaluation(pick, [{"t": t0 + 60, "o": 1, "h": 1.05, "l": 0.97, "c": 1.04}], 60, NOW + timedelta(minutes=5))
+        return done, svc.pick_dict(pick)
+
+    done, d = env.run(run)
+    assert done is False and d["current_price"] == pytest.approx(1.04) and d["current_return"] == pytest.approx(0.04) and d["status"] == "open"

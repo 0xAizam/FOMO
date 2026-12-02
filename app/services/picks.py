@@ -124,7 +124,7 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
         ranked.append((pk.score_pick(f, model)["score"], f))
     ranked.sort(key=lambda x: -x[0])
     fresh: list[Pick] = []
-    for _, f in ranked[:8]:                                          # only the shortlist costs live requests
+    for _, f in ranked[:4]:                                          # only the shortlist costs live requests
         if stats["created"] >= MAX_NEW_PER_PASS or len(open_picks) + stats["created"] >= MAX_OPEN:
             break
         if client is not None:
@@ -159,9 +159,10 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
 
 
 def _plan(first: datetime, now: datetime, horizon_hours: float) -> tuple[str, int, int]:
+    """Candle size by the age of the oldest pick of the token: 1 minute while young (fast reaction), coarser as it ages."""
     end = min(now.timestamp(), first.timestamp() + horizon_hours * 3600)
-    span = end - first.timestamp()
-    name, seconds = ("5m", 300) if span <= 6 * 3600 else ("15m", 900)
+    age = now.timestamp() - first.timestamp()
+    name, seconds = ("1m", 60) if age <= 3 * 3600 else ("5m", 300) if age <= 12 * 3600 else ("15m", 900)
     return name, seconds, int(end)
 
 
@@ -175,7 +176,8 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
             by_token[(p.chain, p.token_address)].append(p)
     requests = closed = 0
     just_closed: list[Pick] = []
-    for (chain, token), group in by_token.items():
+    ordered = sorted(by_token.items(), key=lambda kv: (kv[1][0].evaluated_through or kv[1][0].created_at).timestamp() if kv[1][0].evaluated_through else 0)
+    for (chain, token), group in ordered:
         if requests >= budget:
             break
         if chain not in settings.gmgn_chain_list:
@@ -208,6 +210,7 @@ def apply_evaluation(p: Pick, candles: list[dict[str, float]], resolution: int, 
     for key in ("max_price", "min_price", "final_price"):
         if out[key] is not None:
             setattr(p, key, _dec(out[key]))
+    p.evaluated_through = datetime.fromtimestamp(max(c["t"] + resolution for c in candles), UTC) if candles else p.evaluated_through
     if out["status"] != "closed":
         return False
     p.status, p.result = "closed", out["result"]
@@ -265,6 +268,8 @@ def pick_dict(p: Pick, price: float | None = None, full: bool = False) -> dict[s
            "good_trader_wallets": (p.features or {}).get("good_trader_wallets", []), "risk_score": (p.features or {}).get("risk_score")}
     if full:
         out["features"] = p.features or {}
+    if price is None and p.status == "open" and p.final_price is not None:
+        price = float(p.final_price)
     if price:
         out["current_price"], out["current_return"] = price, round(price / entry - 1, 4)
     return out

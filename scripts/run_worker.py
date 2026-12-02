@@ -59,6 +59,30 @@ def acquire_single_instance() -> bool:
     return True
 
 
+async def picks_loop(settings, hub, client) -> None:
+    """Radar picks on their own clock: check open picks every minute, look for new ones every three, whatever the main loop is doing."""
+    last_new = 0.0
+    while True:
+        try:
+            from app.services import picks as _picks
+
+            async with SessionLocal() as session:
+                if client is not None:
+                    done = await _picks.evaluate_open(session, client, settings, 14, notifier=hub)
+                    if done["closed"]:
+                        LOGGER.info("Radar picks: %s closed and learned from", done["closed"])
+                if time.monotonic() - last_new >= 180:
+                    made = await _picks.generate(session, settings, client=client, notifier=hub)
+                    last_new = time.monotonic()
+                    if made["created"]:
+                        LOGGER.info("Radar picks: %s new (considered %s, blocked %s)", made["created"], made["considered"], made["blocked"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("picks loop failed; retrying")
+        await asyncio.sleep(60)
+
+
 async def run() -> None:
     settings = get_settings()
     legacy = settings.fomo_pipeline_enabled
@@ -80,6 +104,7 @@ async def run() -> None:
         min_spacing_seconds=settings.gmgn_background_spacing_seconds,
     ) if settings.gmgn_enabled else None
     fomo_site = FomoSiteService(settings) if settings.fomo_site_enabled else None
+    picks_task = asyncio.create_task(picks_loop(settings, hub, gmgn_client)) if settings.signals_enabled else None
     await ensure_schema()  # Alembic migrations, never create_all
     last_onchain_scan = 0.0
     last_gmgn_enrich = 0.0
@@ -95,8 +120,6 @@ async def run() -> None:
     last_health = 0.0
     last_traders = 0.0
     last_snapshots = 0.0
-    last_picks = 0.0
-    last_pick_eval = 0.0
     last_beat = 0.0
     loop_started = time.monotonic()
     from app.services import provider_health as _provider_health
@@ -256,26 +279,6 @@ async def run() -> None:
                         except Exception:
                             LOGGER.exception("signal evaluation failed; skipping this window")
                         last_signal_eval = time.monotonic()
-                    if settings.signals_enabled and time.monotonic() - last_picks >= 600:
-                        try:
-                            from app.services import picks as _picks
-
-                            made = await _picks.generate(session, settings, client=gmgn_client, notifier=hub)
-                            if made["created"]:
-                                LOGGER.info("Radar picks: %s new (considered %s, blocked %s)", made["created"], made["considered"], made["blocked"])
-                        except Exception:
-                            LOGGER.exception("pick generation failed; skipping this window")
-                        last_picks = time.monotonic()
-                    if settings.signals_enabled and time.monotonic() - last_pick_eval >= 300:
-                        try:
-                            from app.services import picks as _picks
-
-                            done = await _picks.evaluate_open(session, gmgn_client, settings, settings.signal_eval_budget, notifier=hub)
-                            if done["closed"]:
-                                LOGGER.info("Radar picks: %s closed and learned from", done["closed"])
-                        except Exception:
-                            LOGGER.exception("pick evaluation failed; skipping this window")
-                        last_pick_eval = time.monotonic()
                     if settings.wallet_intel_enabled and time.monotonic() - last_clusters >= 7200:
                         try:
                             from app.services import intelligence as _intel
@@ -350,6 +353,9 @@ async def run() -> None:
             loop_started = time.monotonic()
             await asyncio.sleep(min(settings.leaderboard_interval_seconds, 10))
     finally:
+        if picks_task is not None:
+            picks_task.cancel()
+            await asyncio.gather(picks_task, return_exceptions=True)
         manager_task.cancel()
         await asyncio.gather(manager_task, return_exceptions=True)
         if bot_task is not None:
