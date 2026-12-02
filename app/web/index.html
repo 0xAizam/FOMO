@@ -25,7 +25,6 @@ nav{display:flex;gap:2px;padding:0 14px}
 nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mute);padding:10px 14px;cursor:pointer;font-size:14px}
 nav button.on{color:var(--text);border-color:var(--gold);font-weight:600}
 main{padding:16px 18px 60px}
-@media(max-width:700px){.bar{padding:8px 10px;gap:8px}main{padding:10px 8px 50px}nav{overflow-x:auto;padding:0 6px;scrollbar-width:none}nav::-webkit-scrollbar{display:none}nav button{padding:9px 10px;white-space:nowrap;font-size:13px}.cards{grid-template-columns:repeat(2,1fr)}table{font-size:12px}#drawer{width:100%}}
 body.tg header{position:static}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
@@ -58,9 +57,64 @@ code{background:var(--panel2);padding:2px 6px;border-radius:5px;font-size:12px;w
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 16px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none;z-index:20}
 #toast.show{opacity:1}
 footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
+
+/* ---------- mobile layout (phones and the Telegram app): cards instead of tables, bottom tab bar ---------- */
+#bnav,#more{display:none}
+body.mob{--nav-h:62px;-webkit-tap-highlight-color:transparent;font-size:15px;padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom))}
+body.mob header{position:static;background:var(--bg);border:0}
+body.mob .bar{padding:12px 14px 6px;gap:8px}
+body.mob h1{font-size:20px;flex:1 1 auto;white-space:nowrap;margin:0}
+body.mob #chains{border:0!important;background:none!important;padding:0!important}
+body.mob #chains button{background:var(--panel2);border:1px solid var(--line)!important}
+body.mob #chains button.on{background:var(--gold);color:#111;border-color:var(--gold)!important}
+body.mob #pSmart,body.mob #pTg,body.mob #refresh,body.mob .chk span.t,body.mob #cd{display:none}
+body.mob #pHot{font-size:11px}
+body.mob #q{order:5;flex:1 1 100%;width:100%;padding:11px 14px;font-size:15px;border-radius:12px}
+body.mob #chains{order:6;flex:1 1 100%;display:flex;overflow-x:auto;gap:6px;scrollbar-width:none;padding-bottom:2px}
+body.mob #chains::-webkit-scrollbar{display:none}
+body.mob #chains button{flex:0 0 auto;padding:7px 13px;border-radius:999px;font-size:12px}
+body.mob .chk{order:7;font-size:13px}
+body.mob nav#tabs{display:none}
+body.mob main{padding:8px 12px 24px}
+body.mob footer{padding:8px 16px 18px;font-size:11px}
+body.mob .cards{grid-template-columns:repeat(2,1fr);gap:8px}
+body.mob .card{border-radius:14px;padding:12px}
+body.mob .card .v{font-size:19px}
+body.mob .sub{gap:6px}
+body.mob .seg{display:flex;flex-wrap:wrap;gap:6px}
+body.mob .seg button,body.mob .btn{padding:8px 12px;border-radius:10px;font-size:13px;min-height:36px}
+body.mob .wrap{border:0;background:none;overflow:visible;border-radius:0}
+body.mob table.mc,body.mob table.mc tbody{display:block;min-width:0;width:100%}
+body.mob table.mc thead{display:none}
+body.mob table.mc tr{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:13px 14px;margin-bottom:10px}
+body.mob table.mc tr.row:active{background:var(--panel2)}
+body.mob table.mc td{display:block;border:0;padding:0;text-align:left;white-space:normal;min-width:0;overflow-wrap:anywhere;font-size:14px}
+body.mob table.mc td::before{content:attr(data-label);display:block;font-size:10px;letter-spacing:.5px;text-transform:uppercase;color:var(--faint);margin-bottom:1px}
+body.mob table.mc td.ttl{grid-column:1/-1;order:-2;font-size:17px;font-weight:700;padding-bottom:6px;border-bottom:1px solid var(--line)}
+body.mob table.mc td.ttl::before{display:none}
+body.mob table.mc td.lead{order:-1;grid-column:1/-1;font-size:13px}
+body.mob table.mc td.wide{grid-column:1/-1}
+body.mob table.mc td.nolabel::before,body.mob table.mc td[data-label=""]::before{display:none}
+body.mob table.mc td:empty{display:none}
+body.mob .empty{padding:30px 14px}
+body.mob #drawer{width:100%;border:0;padding:16px 14px calc(var(--nav-h) + 20px)}
+body.mob #toast{bottom:calc(var(--nav-h) + 16px)}
+body.mob #bnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:30;background:rgba(18,23,34,.97);backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));justify-content:space-around}
+body.mob #bnav button{flex:1;background:none;border:0;color:var(--mute);display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;padding:6px 2px;border-radius:12px;cursor:pointer}
+body.mob #bnav button .i{font-size:21px;line-height:1}
+body.mob #bnav button.on{color:var(--gold);background:var(--panel2);font-weight:700}
+body.mob #more.open{display:flex}
+body.mob #more{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.55);align-items:flex-end}
+body.mob #more .sheet{width:100%;background:var(--panel);border-radius:22px 22px 0 0;padding:14px 14px calc(var(--nav-h) + 18px);max-height:80vh;overflow:auto}
+body.mob #more .grab{width:42px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 12px}
+body.mob #more .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+body.mob #more .grid button{background:var(--panel2);border:1px solid var(--line);border-radius:14px;color:var(--text);padding:14px 4px;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:5px;cursor:pointer}
+body.mob #more .grid button .i{font-size:22px}
+body.mob #more .grid button.on{border-color:var(--gold);color:var(--gold)}
 </style>
 </head>
 <body>
+<script>if(/tgWebAppData=/.test(location.hash))document.body.classList.add("tg")</script>
 <header>
   <div class="bar">
     <h1>Token <span>Radar</span></h1>
@@ -78,6 +132,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:14px}
 <main id="main"></main>
 <footer>Screening aid only, not financial advice. Check contract, liquidity and holders before acting.</footer>
 <div id="drawer"></div>
+<div id="bnav"></div>
+<div id="more"><div class="sheet"><div class="grab"></div><div class="grid" id="moregrid"></div></div></div>
 <div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s);
@@ -808,12 +864,54 @@ function drawTokenTrades(){
  ${rows.length?`<div class="wrap"><table><thead><tr><th class="l">When</th><th class="l">Side</th><th>Amount</th><th>Price</th><th class="l">Wallet</th><th class="l">Note</th></tr></thead><tbody>${rows.map(t=>`<tr><td class="l m">${ago(t.time)}</td><td class="l ${t.side==="buy"?"up":"down"}"><b>${t.side==="buy"?"BUY":"SELL"}</b></td><td>${money(t.usd)}</td><td>${t.price_usd==null?"—":Number(t.price_usd).toPrecision(4)}</td><td class="l"><code data-wopen="${esc(state.insp.report.chain)}|${esc(t.wallet)}" style="cursor:pointer">${esc(t.wallet_name||short(t.wallet))}</code></td><td class="l m">${t.closes_position?"closed the whole position":""}${(t.wallet_tags||[]).includes("kol")||t.source==="kol"?" KOL":""}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">No real trades above the minimum size.</div>`}
  <div class="m" style="font-size:11px;margin-top:4px">${esc(x.data.meta.note)}</div>`}
 
+
+/* ---------- mobile mode ---------- */
+const BNAV=[["hot","🔥","Hot"],["smart","🧠","Smart"],["picks","⭐","Picks"],["traders","🏆","Traders"]];
+const TITLE_HDR=/^(token|wallet|name|cluster|signal|pick)$/i, LEAD_HDR=/^(when|time|detected|at)$/i, WIDE_HDR=/^(why|evidence|members|reason|reasons|note|flags|tags)$/i;
+function isMob(){return document.body.classList.contains("tg")||window.innerWidth<=760}
+function applyMob(){document.body.classList.toggle("mob",isMob())}
+function mobilize(){
+ if(!document.body.classList.contains("mob"))return;
+ document.querySelectorAll("#main table").forEach(t=>{
+  const heads=[...t.querySelectorAll("thead th")].map(h=>h.textContent.replace(/[▼▲]/g,"").trim());
+  if(!heads.length)return;
+  t.classList.add("mc");
+  const ti=heads.findIndex(h=>TITLE_HDR.test(h));
+  t.querySelectorAll("tbody tr").forEach(tr=>{
+   [...tr.children].forEach((td,i)=>{
+    const h=heads[i]||"";td.dataset.label=h;
+    if(h==="#"){td.style.display="none";return}
+    if(i===(ti>=0?ti:0))td.classList.add("ttl");
+    else if(LEAD_HDR.test(h))td.classList.add("lead");
+    else if(WIDE_HDR.test(h)||td.textContent.trim().length>46)td.classList.add("wide");
+    if(!td.textContent.trim()&&!td.querySelector("button,a,span,input"))td.style.display="none";
+   });
+  });
+ });
+}
+function renderBottomNav(){
+ if(!document.body.classList.contains("mob"))return;
+ const inMain=BNAV.some(x=>x[0]===state.tab);
+ $("#bnav").innerHTML=BNAV.map(([k,i,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}"><span class="i">${i}</span>${l}</button>`).join("")+`<button data-more="1" class="${inMain?"":"on"}"><span class="i">☰</span>${inMain?"More":esc((TABS.find(x=>x[0]===state.tab)||["",""," More"])[1].replace(/^\S+\s*/,""))}</button>`;
+ $("#moregrid").innerHTML=TABS.filter(([k])=>!BNAV.some(x=>x[0]===k)).map(([k,l])=>{const m=l.match(/^(\S+)\s+(.*)$/)||["",l,""];return`<button data-tab="${k}" class="${state.tab===k?"on":""}"><span class="i">${m[1]}</span>${esc(m[2])}</button>`}).join("");
+}
+function haptic(){try{window.Telegram.WebApp.HapticFeedback.selectionChanged()}catch(e){}}
+document.addEventListener("click",e=>{
+ const t=e.target;if(!document.body.classList.contains("mob"))return;
+ if(t.closest("[data-more]")){haptic();$("#more").classList.add("open");return}
+ if(t.closest("#more")&&(!t.closest(".sheet")||t.closest("[data-tab]"))){$("#more").classList.remove("open")}
+ if(t.closest("[data-tab]")){haptic();window.scrollTo({top:0})}
+},true);
+window.addEventListener("resize",()=>{const was=document.body.classList.contains("mob");applyMob();if(was!==document.body.classList.contains("mob"))render(true)});
+applyMob();
+
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
  const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,picks:renderPicks,traders:renderTraders,bots:renderBots,overview:renderOverview,clusters:renderClusters,lifecycle:renderLifecycle,compare:renderCompare,ai:renderAi,settings:renderSettings,admin:renderAdmin,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
  if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline();drawRisk();drawTokenTrades()}}
+ mobilize();renderBottomNav();
  const st=state.data.status,tg=state.data.tg;
  const age=a=>a==null?"waiting":a+"s ago";
  const hp=$("#pHot");hp.textContent="hot tokens: "+age(st.hot_tokens?.age_seconds);hp.className="pill "+(st.hot_tokens?.age_seconds==null?"warn":st.hot_tokens.age_seconds<300?"ok":"warn");
@@ -925,7 +1023,7 @@ async function tgBoot(){
  document.querySelector("main").innerHTML=`<div class="empty">Signing in with Telegram…</div>`;
  try{
   await new Promise((ok,no)=>{const sc=document.createElement("script");sc.src="https://telegram.org/js/telegram-web-app.js";sc.onload=ok;sc.onerror=()=>no(new Error("Could not load the Telegram script"));document.head.appendChild(sc)});
-  const W=window.Telegram.WebApp;W.ready();W.expand();document.body.classList.add("tg");
+  const W=window.Telegram.WebApp;W.ready();W.expand();document.body.classList.add("tg");applyMob();try{W.setHeaderColor("#0b0e14");W.setBackgroundColor("#0b0e14");W.setBottomBarColor("#121722")}catch(e){}
   if(!W.initData)throw new Error("Open this page from the bot's Dashboard button");
   const r=await _nativeFetch("/api/v1/auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({init_data:W.initData})});
   const d=await r.json();if(!r.ok||d.error)throw new Error((d.error&&d.error.message)||("HTTP "+r.status));
