@@ -246,3 +246,55 @@ def test_candle_size_follows_the_age_and_an_open_pick_shows_its_latest_price(env
 
     done, d = env.run(run)
     assert done is False and d["current_price"] == pytest.approx(1.04) and d["current_return"] == pytest.approx(0.04) and d["status"] == "open"
+
+
+def story_input(result, **over):
+    base = {"entry": 1.0, "target1": 1.25, "target2": 1.6, "stop": 0.82, "result": result, "hours_to_close": 4.6, "max_price": 1.03, "min_price": 0.79, "final_price": 0.8,
+            "features": {"good_trader_buyers": 0, "change_1h": 55}, "contributions": [{"factor": "breadth", "strength": 0.8}, {"factor": "liquidity", "strength": 0.2}]}
+    return {**base, **over}
+
+
+def test_postmortem_explains_a_stop_a_target_and_what_smart_money_did_afterwards():
+    sold = {"smart_sell_usd": 9000, "smart_buy_usd": 1000, "smart_sellers": 3, "liquidity_first": 50_000, "liquidity_min": 30_000, "liquidity_last": 32_000,
+            "holders_first": 400, "holders_last": 380}
+    s = pk.postmortem(story_input("stopped"), sold)
+    text = " ".join(s["what_happened"] + s["after_entry"] + s["at_entry"])
+    for needle in ("stop (-18%) was hit after 4h 36m", "never worked", "SOLD $9,000 (3 wallets)", "Liquidity fell from $50,000 to $30,000 (-40%)", "Holders went from 400 to 380",
+                   "Strong at entry: breadth", "Weak at entry: liquidity", "No good-trader-database wallet", "already risen 55%"):
+        assert needle in text, needle
+    assert s["peak_pct"] == 3.0 and s["dip_pct"] == -21.0
+    reversed_ = pk.postmortem(story_input("stopped", max_price=1.3, hours_to_close=1.0), {})
+    assert any("target may have been too far" in x for x in reversed_["what_happened"]) and any("failed fast" in x for x in reversed_["what_happened"])
+    assert "No smart-money trade" in " ".join(reversed_["after_entry"])
+    win = pk.postmortem(story_input("target1", max_price=1.4, min_price=0.97, hours_to_close=0.07), {"smart_buy_usd": 5000, "smart_sell_usd": 0})
+    assert win["headline"].startswith("Target 1 (+25%) was reached after 4 min") and any("left some on the table" in x for x in win["what_happened"])
+    assert any("clean move" in x for x in win["what_happened"]) and any("kept buying" in x for x in win["after_entry"])
+    assert "Neither target nor stop" in pk.postmortem(story_input("expired"), {})["headline"]
+
+
+def test_history_story_endpoint_and_telegram_text(env):
+    seed_market(env)
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW)
+        pick = (await session.scalars(select(Pick))).one()
+        t0 = pick.created_at.replace(tzinfo=UTC).timestamp()
+        svc.apply_evaluation(pick, [{"t": t0 + 60, "o": 1, "h": 1.02, "l": 0.7, "c": 0.75}], 60, NOW + timedelta(hours=1))
+        await session.commit()
+        await svc.ensure_story(session, pick)
+
+    env.run(run)
+    client = env.client()
+    h = client.get("/api/v1/history").json()["data"]
+    assert h["total"] == 1 and h["losses"] == 1 and h["items"][0]["kind"] == "pick" and h["items"][0]["summary"] == "stop hit" and h["items"][0]["lesson"]
+    assert client.get("/api/v1/history?outcome=win").json()["data"]["items"] == [] and client.get("/api/v1/history?kind=signals").json()["data"]["total"] == 0
+    story = client.get(f"/api/v1/picks/{h['items'][0]['id']}/story").json()["data"]
+    assert story["story"]["headline"].startswith("The stop") and story["reasons"] and story["story"]["at_entry"]
+    assert client.get("/api/v1/picks/9999/story").status_code == 404
+
+    from app.telegram.formatter import format_history, format_pick_result
+
+    text = format_history(h)
+    assert "HISTORY" in text and "stop hit" in text and "1 losses" in text
+    res = format_pick_result({**story, "result": "stopped", "realised_return": -0.21, "max_price": 1.02, "min_price": 0.7, "story": story["story"]})
+    assert "WHAT HAPPENED" in res and "AFTER THE ENTRY" in res and "AT THE ENTRY" in res

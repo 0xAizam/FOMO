@@ -23,6 +23,7 @@ from app.telegram.formatter import (
     TIMEFRAMES,
     format_alert_row,
     format_good_traders,
+    format_history,
     format_holders,
     format_hot_list,
     format_inspection,
@@ -55,6 +56,7 @@ HELP = (
     "/good [chain] — wallets that enter before pumps and exit before dumps\n"
     "/app — open the full dashboard inside Telegram (when configured)\n"
     "/picks — the radar's recommended tokens with targets and stop, and its track record\n"
+    "/history — every pick and signal and how it ended\n"
     "Under every token message: 🔍 Check · 👥 Holders · 🧾 Trades · 📈 5m / 15m / 1h chart buttons\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
     "/signals — recent watchlist dump-then-pump signals\n"
@@ -719,6 +721,16 @@ class TelegramHub:
             await message.answer("📱 <b>Token Radar dashboard</b>\nHot tokens, smart money, picks, good traders, wallets, signals and more - inside Telegram.",
                                  reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📊 Open dashboard", web_app=WebAppInfo(url=url))]]),
                                  parse_mode="HTML")
+
+        @router.message(Command("history"))
+        async def history_cmd(message: Message) -> None:
+            if not await guard(message):
+                return
+            from app.services import picks as picks_service
+
+            async with self._session_factory() as session:
+                data = await picks_service.history(session, "all", None, 10, 0)
+            await message.answer(format_history(data), parse_mode="HTML")
 
         @router.message(Command("picks"))
         async def picks_cmd(message: Message) -> None:

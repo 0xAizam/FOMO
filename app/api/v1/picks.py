@@ -26,6 +26,22 @@ async def list_picks(status: str | None = Query(None, pattern="^(open|closed)$")
     return ok(wi._json_safe([picks_service.pick_dict(p) for p in rows]), note=NOTE, source="stored smart-money, risk, history and good-trader data")
 
 
+@router.get("/history", summary="Every pick and consensus signal, newest first, with how each ended")
+async def history(kind: str = Query("all", pattern="^(all|picks|signals)$"), outcome: str | None = Query(None, pattern="^(win|loss|open|nodata)$"),
+                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), session: AsyncSession = Depends(get_session)):
+    data = await picks_service.history(session, kind, outcome, limit, offset)
+    return ok(wi._json_safe(data), note="A signal counts as a win when its best evaluated horizon is above entry after cost; a pick when it reached a target before its stop.")
+
+
+@router.get("/picks/{pick_id}/story", summary="Why this pick was made, what happened, and why it hit its target or stop")
+async def pick_story(pick_id: int, session: AsyncSession = Depends(get_session)):
+    p = await session.get(Pick, pick_id)
+    if p is None:
+        raise ApiError(404, "not_found", "No such pick.")
+    story = await picks_service.ensure_story(session, p)
+    return ok(wi._json_safe({**picks_service.pick_dict(p), "story": story, "features": p.features}), note=NOTE)
+
+
 @router.get("/picks/track-record", summary="How the picks actually did, by score and result, plus the learned model and lessons")
 async def track_record(session: AsyncSession = Depends(get_session)):
     return ok(wi._json_safe(await picks_service.track_record(session)), source="stored picks and their candle-checked outcomes")

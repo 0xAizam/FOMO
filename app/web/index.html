@@ -26,6 +26,7 @@ nav button{background:none;border:0;border-bottom:2px solid transparent;color:va
 nav button.on{color:var(--text);border-color:var(--gold);font-weight:600}
 main{padding:16px 18px 60px}
 body.tg header{position:static}
+.story h4{margin:10px 0 3px;font-size:12px;color:var(--gold);text-transform:uppercase;letter-spacing:.4px}.story ul{margin:0;padding-left:18px}.story li{margin:2px 0}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .card .k{color:var(--mute);font-size:12px}.card .v{font-size:20px;font-weight:700;margin-top:2px}
@@ -138,8 +139,8 @@ body.mob #more .grid button.on{border-color:var(--gold);color:var(--gold)}
 <script>
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ad:{loaded:false,me:null,staff:false,users:[],stats:null,audit:[],tokens:[],newToken:"",err:""},ov:{loaded:false,err:"",health:null,signals:null,providers:[],changes:null,acc:null},pk:{rows:[],rec:null,loaded:false,err:""},gt:{rows:[],meta:null,loaded:false,err:"",all:false},cl:{rows:[],meta:null,loaded:false,err:""},lc:{rows:[],meta:null,loaded:false,err:"",stage:""},cmp:{q:"",live:false,rows:[],err:"",loading:false},ri:{data:null,err:"",loading:false},tt:{data:null,err:"",loading:false},ai:{loaded:false,status:null,answer:null,sugg:null,err:"",loading:false,q:""},st:{loaded:false,err:"",usage:null,presets:{presets:[]},filters:[],favs:[]},bp:{msgs:[],health:null,list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
-const TABS=[["overview","🧭 Overview"],["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["picks","⭐ Picks"],["traders","🏆 Good Traders"],["clusters","🕸 Clusters"],["lifecycle","🔄 Lifecycle"],["compare","⚖ Compare"],["ai","💬 AI"],["settings","⚙ Settings"],["bots","🤖 Bots"],["admin","🛡 Admin"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
+const state={tab:"hot",chain:"all",sub:"tokens",window:60,safe:false,q:"",sort:{},data:{hot:[],tokens:[],feed:[],wallets:[],alerts:[],watch:[],status:{},tg:{}},openRow:null,w:{sel:null,loading:false,err:"",detail:null,perf:null,early:null,trades:[],tradesTotal:0,list:[],listErr:"",sort:"total_profit",q:"",meta:null},ad:{loaded:false,me:null,staff:false,users:[],stats:null,audit:[],tokens:[],newToken:"",err:""},ov:{loaded:false,err:"",health:null,signals:null,providers:[],changes:null,acc:null},hs:{data:null,kind:"all",outcome:"",loaded:false,err:"",open:{},story:{}},pk:{rows:[],rec:null,loaded:false,err:""},gt:{rows:[],meta:null,loaded:false,err:"",all:false},cl:{rows:[],meta:null,loaded:false,err:""},lc:{rows:[],meta:null,loaded:false,err:"",stage:""},cmp:{q:"",live:false,rows:[],err:"",loading:false},ri:{data:null,err:"",loading:false},tt:{data:null,err:"",loading:false},ai:{loaded:false,status:null,answer:null,sugg:null,err:"",loading:false,q:""},st:{loaded:false,err:"",usage:null,presets:{presets:[]},filters:[],favs:[]},bp:{msgs:[],health:null,list:[],sel:null,users:[],rules:[],loaded:false,err:""},sg:{rows:[],acc:null,bt:null,loaded:false,err:"",btErr:"",btLoading:false,days:14,meta:null},ee:{rows:[],kind:"entry",minScore:0,loaded:false,err:"",meta:null},tl:{win:"24h",data:null,err:"",loading:false},insp:{q:"",chain:"auto",loading:false,error:"",report:null,sel:null,layout:null,chartRes:"5m",chart:null,chartErr:"",chartLoading:false}};
+const TABS=[["overview","🧭 Overview"],["hot","🔥 Hot Tokens"],["smart","🧠 Smart Money"],["inspect","🔍 Inspector"],["wallets","👛 Wallets"],["early","⏱ Early Entries"],["signals","📡 Signals"],["picks","⭐ Picks"],["history","📜 History"],["traders","🏆 Good Traders"],["clusters","🕸 Clusters"],["lifecycle","🔄 Lifecycle"],["compare","⚖ Compare"],["ai","💬 AI"],["settings","⚙ Settings"],["bots","🤖 Bots"],["admin","🛡 Admin"],["alerts","🔔 Alerts"],["watch","⭐ Watchlist"]];
 const CHAINS=["all","sol","bsc","base","robinhood","elysium","eth"];
 const EMOJI={sol:"◎",bsc:"◆",base:"▲",eth:"Ξ",robinhood:"🪶",elysium:"✦"};
 const DEX={sol:"solana",bsc:"bsc",base:"base",eth:"ethereum",robinhood:"robinhood",elysium:"elysium"};
@@ -699,6 +700,33 @@ function renderOverview(){
   <h3>Latest signals</h3>${o.signals.data.length?signalsTable(o.signals.data):`<div class="empty">No signals yet.</div>`}
   <h3>Latest lifecycle changes</h3>${lifecycleTable(o.changes.data)}`}
 
+/* ---------- History: every pick and signal, and the story of how each ended ---------- */
+async function loadHistory(){
+ const h=state.hs;h.err="";
+ try{const d=await v1(`/api/v1/history?limit=100&kind=${h.kind}${h.outcome?"&outcome="+h.outcome:""}`);h.data=d.data}catch(e){h.err=String(e.message||e)}
+ h.loaded=true;if(state.tab==="history")render(true)}
+async function openStory(id){
+ const h=state.hs;h.open[id]=!h.open[id];
+ if(h.open[id]&&!h.story[id]){try{const d=await v1(`/api/v1/picks/${id}/story`);h.story[id]=d.data}catch(e){h.story[id]={error:String(e.message||e)}}}
+ render(true)}
+function storyHtml(s){
+ if(!s)return`<div class="m">Loading…</div>`;if(s.error)return`<div class="down">${esc(s.error)}</div>`;
+ const st=s.story||{},li=a=>(a||[]).map(x=>`<li>${esc(x)}</li>`).join("");
+ const plan=`<div class="m" style="font-size:12px">entry ${s.entry_price.toPrecision(4)} · target 1 ${s.target1.toPrecision(4)} (+${(s.target1_pct*100).toFixed(0)}%) · target 2 ${s.target2.toPrecision(4)} (+${(s.target2_pct*100).toFixed(0)}%) · stop ${s.stop.toPrecision(4)} (${(s.stop_pct*100).toFixed(0)}%) · highest ${st.peak_pct==null?"—":st.peak_pct+"%"} · lowest ${st.dip_pct==null?"—":st.dip_pct+"%"}</div>`;
+ return`<div class="story">${plan}<h4>Why it was picked</h4><ul>${li(s.reasons)}</ul><h4>What happened</h4><ul>${li(st.what_happened)}</ul><h4>After the entry</h4><ul>${li(st.after_entry)}</ul><h4>Strong and weak points at the entry</h4><ul>${li(st.at_entry)}</ul>${s.lesson&&s.lesson.length?`<h4>What the radar learned</h4><ul>${li(s.lesson)}</ul>`:""}</div>`}
+function renderHistory(){
+ const h=state.hs,seg=(key,opts)=>`<div class="seg">${opts.map(([v,l])=>`<button data-hs${key}="${v}" class="${h[key==="k"?"kind":"outcome"]===v?"on":""}">${l}</button>`).join("")}</div>`;
+ const bar=`<div class="sub">${seg("k",[["all","All"],["picks","Picks"],["signals","Signals"]])}${seg("o",[["","Any result"],["win","Wins"],["loss","Losses"],["open","Open"]])}</div><div class="m" style="font-size:12px;margin-bottom:8px">Every pick and consensus signal the radar produced. Tap a pick to read why it was made and why it reached its target or hit its stop.</div>`;
+ if(h.err)return bar+`<div class="empty down">${esc(h.err)}</div>`;if(!h.loaded)return bar+`<div class="empty">Loading…</div>`;
+ const d=h.data,ic={win:"✅",loss:"❌",open:"⏳",nodata:"❔"};
+ const head=`<div class="cards"><div class="card"><div class="k">Entries</div><div class="v">${d.total}</div></div><div class="card"><div class="k">Wins</div><div class="v up">${d.wins}</div></div><div class="card"><div class="k">Losses</div><div class="v down">${d.losses}</div></div><div class="card"><div class="k">Hit rate (decided)</div><div class="v">${d.wins+d.losses?((d.wins/(d.wins+d.losses))*100).toFixed(0)+"%":"—"}</div></div></div>`;
+ if(!d.items.length)return bar+head+`<div class="empty">Nothing matches yet.</div>`;
+ return bar+head+d.items.map(i=>`<div class="card" style="margin-bottom:10px;${i.kind==="pick"?"cursor:pointer":""}" ${i.kind==="pick"?`data-story="${i.id}"`:""}>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="font-size:18px">${ic[i.outcome]||"•"}</span><b>${esc(i.symbol||short(i.token_address))}</b> <span class="m">${EMOJI[i.chain]||""} ${esc(i.chain)}</span> <span class="chip" style="background:#2a3550;color:#8ab4ff">${i.kind==="pick"?"⭐ pick":"📡 signal"}</span><span class="m">${ago(i.at)}</span><span style="margin-left:auto">${i.return==null?"":`<b class="${i.return>=0?"up":"down"}">${(i.return*100).toFixed(1)}%</b>`}</span></div>
+  <div class="m" style="margin-top:4px">${esc(i.summary)}${i.kind==="signal"?` · ${esc((i.level||"").replace("_"," "))} · ${i.independent_buyers} buyers${i.max_gain!=null?` · peak ${(i.max_gain*100).toFixed(0)}% / low ${(i.max_drawdown*100).toFixed(0)}%`:""}`:` · score ${i.score.toFixed(0)}`}</div>
+  ${i.lesson&&i.lesson.length?`<div style="margin-top:4px;font-size:13px">📚 ${esc(i.lesson.join("; "))}</div>`:(i.reasons&&i.reasons.length?`<div class="m" style="margin-top:4px;font-size:12px">${esc(i.reasons.join(" · "))}</div>`:"")}
+  ${i.kind==="pick"&&h.open[i.id]?storyHtml(h.story[i.id]):(i.kind==="pick"?`<div class="m" style="font-size:11px;margin-top:4px">tap for the full story ▾</div>`:"")}</div>`).join("")}
+
 /* ---------- Radar picks ---------- */
 async function loadPicks(){
  const p=state.pk;p.err="";
@@ -908,7 +936,7 @@ applyMob();
 function render(fromLoad){
  $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${state.tab===k?"on":""}">${l}</button>`).join("");
  $("#chains").innerHTML=CHAINS.map(c=>`<button data-chain="${c}" class="${state.chain===c?"on":""}">${c.toUpperCase()}</button>`).join("");
- const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,picks:renderPicks,traders:renderTraders,bots:renderBots,overview:renderOverview,clusters:renderClusters,lifecycle:renderLifecycle,compare:renderCompare,ai:renderAi,settings:renderSettings,admin:renderAdmin,alerts:renderAlerts,watch:renderWatch}[state.tab];
+ const fn={hot:renderHot,smart:renderSmart,inspect:renderInspect,wallets:()=>state.w.sel?walletDetail():walletList(),early:renderEarly,signals:renderSignals,picks:renderPicks,history:renderHistory,traders:renderTraders,bots:renderBots,overview:renderOverview,clusters:renderClusters,lifecycle:renderLifecycle,compare:renderCompare,ai:renderAi,settings:renderSettings,admin:renderAdmin,alerts:renderAlerts,watch:renderWatch}[state.tab];
  const keepInput=fromLoad&&(state.tab==="inspect"||(state.tab==="wallets"&&state.w.sel));
  if(!keepInput){$("#main").innerHTML=(["hot","smart","alerts"].includes(state.tab)?addrHint():"")+fn();if(state.tab==="inspect"){drawBubbles();drawChart();drawTimeline();drawRisk();drawTokenTrades()}}
  mobilize();renderBottomNav();
@@ -928,8 +956,11 @@ async function load(){
 
 document.addEventListener("click",async e=>{
  const t=e.target;
+ const hsk=t.closest("[data-hsk]");if(hsk){state.hs.kind=hsk.dataset.hsk;state.hs.loaded=false;render(true);loadHistory();return}
+ const hso=t.closest("[data-hso]");if(hso){state.hs.outcome=hso.dataset.hso;state.hs.loaded=false;render(true);loadHistory();return}
+ const hst=t.closest("[data-story]");if(hst){openStory(+hst.dataset.story);return}
  const gta=t.closest("[data-gtall]");if(gta){state.gt.all=gta.dataset.gtall==="1";state.gt.loaded=false;render(true);loadTraders();return}
- const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();if(state.tab==="picks")loadPicks();if(state.tab==="traders")loadTraders();if(state.tab==="bots")loadBots();if(state.tab==="overview")loadOverview();if(state.tab==="clusters")loadClusters();if(state.tab==="lifecycle")loadLifecycle();if(state.tab==="ai")loadAi();if(state.tab==="settings")loadSettings();if(state.tab==="admin")loadAdmin();return}
+ const tab=t.closest("[data-tab]");if(tab){state.tab=tab.dataset.tab;if(state.tab==="wallets")state.w.sel=null;render();if(state.tab==="wallets")loadWalletList();if(state.tab==="early")loadEarly();if(state.tab==="signals")loadSignals();if(state.tab==="picks")loadPicks();if(state.tab==="history")loadHistory();if(state.tab==="traders")loadTraders();if(state.tab==="bots")loadBots();if(state.tab==="overview")loadOverview();if(state.tab==="clusters")loadClusters();if(state.tab==="lifecycle")loadLifecycle();if(state.tab==="ai")loadAi();if(state.tab==="settings")loadSettings();if(state.tab==="admin")loadAdmin();return}
  const ch=t.closest("[data-chain]");if(ch){state.chain=ch.dataset.chain;return render()}
  const sub=t.closest("[data-sub]");if(sub){state.sub=sub.dataset.sub;return render()}
  const win=t.closest("[data-win]");if(win){state.window=+win.dataset.win;return load()}

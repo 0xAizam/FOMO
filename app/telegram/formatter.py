@@ -437,9 +437,30 @@ def format_pick_result(p: dict[str, Any]) -> str:
         lines.append(f"Result if the plan was followed exactly: <b>{p['realised_return'] * 100:+.1f}%</b> (after a 3% cost)")
     if p.get("max_price"):
         lines.append(f"Highest {_price(p['max_price'])} ({(p['max_price'] / p['entry_price'] - 1) * 100:+.0f}%) · lowest {_price(p['min_price'])} ({(p['min_price'] / p['entry_price'] - 1) * 100:+.0f}%)")
+    story = p.get("story") or {}
+    if story:
+        lines += ["", "<b>🔍 WHAT HAPPENED</b>", *[f"• {escape(x)}" for x in story.get("what_happened", [])],
+                  "", "<b>📡 AFTER THE ENTRY</b>", *[f"• {escape(x)}" for x in story.get("after_entry", [])],
+                  "", "<b>🧾 AT THE ENTRY</b>", *[f"• {escape(x)}" for x in story.get("at_entry", [])]]
     if p.get("lesson"):
         lines += ["", "<b>📚 WHAT THE RADAR LEARNS</b>", *[f"• {escape(x)}" for x in p["lesson"]]]
     lines += ["", "<i>Every result, good or bad, adjusts how much the radar trusts each kind of evidence.</i>"]
+    return "\n".join(lines)[:4000]
+
+
+def format_history(data: dict[str, Any], limit: int = 10) -> str:
+    """The latest picks and signals with how each one ended."""
+    icon = {"win": "✅", "loss": "❌", "open": "⏳", "nodata": "❔"}
+    lines = ["📜 <b>HISTORY</b> - picks and signals", DIVIDER,
+             f"{data['wins']} wins · {data['losses']} losses · {data['total']} entries in total"]
+    for i in data["items"][:limit]:
+        ret = f" {i['return'] * 100:+.0f}%" if i.get("return") is not None else ""
+        kind = "⭐ pick" if i["kind"] == "pick" else "📡 signal"
+        name = escape(str(i.get("symbol") or short(i["token_address"])))
+        lines += ["", f"{icon.get(i['outcome'], '•')} <b>{name}</b> <i>{escape(i['chain'])}</i> · {kind} · {escape(i['summary'])}{ret}"]
+        if i.get("lesson"):
+            lines.append(f"   📚 {escape('; '.join(i['lesson'][:2]))}")
+    lines += ["", "<i>Open a pick's full story in the dashboard (History tab). Not financial advice.</i>"]
     return "\n".join(lines)[:4000]
 
 

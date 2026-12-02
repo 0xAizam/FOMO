@@ -698,5 +698,6 @@ class Pick(Base):
     contributions: Mapped[list | None] = mapped_column(JSON)
     reasons: Mapped[list | None] = mapped_column(JSON)
     lesson: Mapped[list | None] = mapped_column(JSON)
+    story: Mapped[dict | None] = mapped_column(JSON)  # post-mortem written when the pick closes
     model_version: Mapped[int] = mapped_column(default=0)
     __table_args__ = (Index("ix_picks_token", "chain", "token_address", "created_at"), Index("ix_picks_status", "status"))

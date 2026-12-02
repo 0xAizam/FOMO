@@ -254,3 +254,83 @@ def learn(closed: list[dict[str, Any]], model: dict[str, Any]) -> dict[str, Any]
     out["overall_win_rate"] = round(overall, 3)
     out["median_realised_return"] = round(statistics.median([c["realised"] for c in judged if c.get("realised") is not None] or [0]), 4)
     return out
+
+
+def _dur(hours: float | None) -> str:
+    if hours is None:
+        return "?"
+    if hours < 1:
+        return f"{round(hours * 60)} min"
+    return f"{int(hours)}h {round((hours % 1) * 60):02d}m"
+
+
+def postmortem(p: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """A plain-language account of one pick: why it was made, what the price did, why it ended the way it did, what was weak at entry.
+
+    ``p``: entry, target1/target2/stop, result, hours_to_close, max_price, min_price, final_price, features, contributions.
+    ``after``: what the stored data shows after the entry: smart_buy_usd, smart_sell_usd, smart_sellers, liquidity_first / _min / _last, holders_first / _last.
+    Every sentence comes from a stored number; nothing is guessed about intent."""
+    entry = p["entry"]
+    f = p.get("features") or {}
+    peak = (p["max_price"] / entry - 1) if p.get("max_price") else None
+    dip = (p["min_price"] / entry - 1) if p.get("min_price") else None
+    result, hours = p.get("result"), p.get("hours_to_close")
+    t1, t2, stop = (p["target1"] / entry - 1), (p["target2"] / entry - 1), (p["stop"] / entry - 1)
+    happened: list[str] = []
+    if result in ("target1", "target2"):
+        lvl = t1 if result == "target1" else t2
+        headline = f"Target {1 if result == 'target1' else 2} (+{lvl * 100:.0f}%) was reached after {_dur(hours)}."
+        happened.append(headline)
+        if dip is not None and dip < -0.05:
+            happened.append(f"On the way it dipped to {dip * 100:.0f}% (the stop was {stop * 100:.0f}%), so the stop was not far away.")
+        elif dip is not None:
+            happened.append(f"It never dropped more than {abs(dip) * 100:.0f}% below the entry before getting there: a clean move.")
+        if peak is not None and peak > lvl + 0.05:
+            happened.append(f"The highest price seen was +{peak * 100:.0f}%, above the target: a trader who took profit at the target left some on the table.")
+    elif result == "stopped":
+        headline = f"The stop ({stop * 100:.0f}%) was hit after {_dur(hours)}."
+        happened.append(headline)
+        if peak is not None and peak >= 0.12:
+            happened.append(f"It first rose to +{peak * 100:.0f}% and then reversed - it worked for a while, so the target may have been too far.")
+        elif peak is not None:
+            happened.append(f"The best it ever did was +{max(peak, 0) * 100:.0f}%: the idea never worked, the price went almost straight down.")
+        if hours is not None and hours < 2:
+            happened.append("It failed fast (under two hours), which usually means the entry came into selling, not before buying.")
+    elif result == "expired":
+        fin = (p["final_price"] / entry - 1) if p.get("final_price") else None
+        headline = "Neither target nor stop was reached in the time window."
+        happened.append(headline)
+        if fin is not None:
+            happened.append(f"At the end the price was {fin * 100:+.0f}% from the entry (peak {peak * 100:+.0f}%, low {dip * 100:+.0f}%)." if peak is not None and dip is not None else f"At the end the price was {fin * 100:+.0f}% from the entry.")
+    else:
+        headline = "Still open." if result is None else "No usable price data to judge this pick."
+        happened.append(headline)
+    after_lines: list[str] = []
+    sells, buys = after.get("smart_sell_usd") or 0, after.get("smart_buy_usd") or 0
+    if sells or buys:
+        if sells > buys:
+            after_lines.append(f"After the entry smart money SOLD ${sells:,.0f} ({after.get('smart_sellers', 0)} wallets) and bought only ${buys:,.0f}: the wallets behind the pick were leaving.")
+        else:
+            after_lines.append(f"After the entry smart money kept buying (${buys:,.0f} bought, ${sells:,.0f} sold).")
+    else:
+        after_lines.append("No smart-money trade of this token was stored after the entry.")
+    lf, lm, ll = after.get("liquidity_first"), after.get("liquidity_min"), after.get("liquidity_last")
+    if lf and lm is not None:
+        if lm / lf < 0.7:
+            after_lines.append(f"Liquidity fell from ${lf:,.0f} to ${lm:,.0f} ({(lm / lf - 1) * 100:.0f}%) - the pool was shrinking.")
+        else:
+            after_lines.append(f"Liquidity stayed healthy (${lf:,.0f} at entry, lowest ${lm:,.0f}, now ${ll or lm:,.0f}).")
+    hf, hl = after.get("holders_first"), after.get("holders_last")
+    if hf and hl:
+        after_lines.append(f"Holders went from {hf:,} to {hl:,} ({(hl / hf - 1) * 100:+.0f}%).")
+    contribs = p.get("contributions") or []
+    strong = [c["factor"] for c in contribs if c["strength"] >= 0.7]
+    weak = [c["factor"] for c in contribs if c["strength"] < 0.35]
+    why = [f"Strong at entry: {', '.join(strong)}." if strong else "Nothing was strong at entry: the pick rested on average evidence.",
+           f"Weak at entry: {', '.join(weak)}." if weak else "No evidence was weak at entry."]
+    if f.get("good_trader_buyers") == 0:
+        why.append("No good-trader-database wallet was in it.")
+    if (f.get("change_1h") or 0) > 40:
+        why.append(f"The price had already risen {f['change_1h']:.0f}% in the last hour when it was picked.")
+    return {"headline": headline, "what_happened": happened, "after_entry": after_lines, "at_entry": why, "peak_pct": None if peak is None else round(peak * 100, 1),
+            "dip_pct": None if dip is None else round(dip * 100, 1), "hours_to_close": None if hours is None else round(hours, 2)}

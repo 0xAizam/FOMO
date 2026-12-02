@@ -200,6 +200,8 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
                 just_closed.append(p)
     await session.commit()
     if closed:
+        for p in just_closed:
+            await ensure_story(session, p)
         await relearn(session, now)
         await _announce(notifier, just_closed, "result")
     return {"requests": requests, "closed": closed}
@@ -271,6 +273,7 @@ def pick_dict(p: Pick, price: float | None = None, full: bool = False) -> dict[s
            "good_trader_wallets": (p.features or {}).get("good_trader_wallets", []), "risk_score": (p.features or {}).get("risk_score")}
     if full:
         out["features"] = p.features or {}
+        out["story"] = p.story
     if price is None and p.status == "open" and p.final_price is not None:
         price = float(p.final_price)
     if price:
@@ -297,3 +300,70 @@ async def track_record(session: AsyncSession) -> dict[str, Any]:
         "model": {k: model.get(k) for k in ("version", "min_score", "target1", "target2", "stop", "weights", "lessons", "note", "learned_at")},
         "note": ("Small samples say little." if n < 30 else "") + " Returns assume exits exactly at target/stop with a 3% round-trip cost; real slippage on thin tokens is worse. Not financial advice.",
     }
+
+
+async def build_after(session: AsyncSession, p: Pick, end: datetime | None = None) -> dict[str, Any]:
+    """What the stored data shows between the entry and the close (or now): smart-money flow, liquidity and holders."""
+    from app.database.models import SmartMoneyTrade, TokenSnapshot
+
+    start, end = _aware(p.created_at), end or _aware(p.closed_at) or datetime.now(UTC)
+    trades = (await session.scalars(select(SmartMoneyTrade).where(
+        SmartMoneyTrade.chain == p.chain, SmartMoneyTrade.token_address == p.token_address, SmartMoneyTrade.traded_at > start, SmartMoneyTrade.traded_at <= end))).all()
+    sells = [t for t in trades if t.side == "sell"]
+    snaps = (await session.scalars(select(TokenSnapshot).where(
+        TokenSnapshot.chain == p.chain, TokenSnapshot.token_address == p.token_address, TokenSnapshot.at >= start - timedelta(minutes=15),
+        TokenSnapshot.at <= end).order_by(TokenSnapshot.at))).all()
+    liq = [float(s.liquidity_usd) for s in snaps if s.liquidity_usd is not None]
+    holders = [s.holders for s in snaps if s.holders]
+    return {"smart_buy_usd": sum(float(t.amount_usd or 0) for t in trades if t.side == "buy"), "smart_sell_usd": sum(float(t.amount_usd or 0) for t in sells),
+            "smart_sellers": len({t.wallet for t in sells}), "liquidity_first": liq[0] if liq else None, "liquidity_min": min(liq) if liq else None,
+            "liquidity_last": liq[-1] if liq else None, "holders_first": holders[0] if holders else None, "holders_last": holders[-1] if holders else None,
+            "snapshots": len(snaps)}
+
+
+async def ensure_story(session: AsyncSession, p: Pick, force: bool = False) -> dict[str, Any]:
+    """The post-mortem of a pick, written once when it closes and stored (snapshots are pruned after 14 days). Open picks get a live one, not stored."""
+    if p.story and not force and p.status == "closed":
+        return p.story
+    created, closed = _aware(p.created_at), _aware(p.closed_at)
+    data = {"entry": float(p.entry_price), "target1": float(p.target1), "target2": float(p.target2), "stop": float(p.stop), "result": p.result,
+            "hours_to_close": (closed - created).total_seconds() / 3600 if closed else None,
+            "max_price": float(p.max_price) if p.max_price else None, "min_price": float(p.min_price) if p.min_price else None,
+            "final_price": float(p.final_price) if p.final_price else None, "features": p.features or {}, "contributions": p.contributions or []}
+    story = pk.postmortem(data, await build_after(session, p))
+    story["generated_at"] = datetime.now(UTC).isoformat()
+    if p.status == "closed":
+        p.story = story
+        await session.commit()
+    return story
+
+
+async def history(session: AsyncSession, kind: str = "all", outcome: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """Every pick and consensus signal, newest first, in one list: what it was, how it ended, in one line."""
+    from app.database.models import Signal
+    from app.services.signals import signal_dict
+
+    items: list[dict[str, Any]] = []
+    if kind in ("all", "picks"):
+        for p in (await session.scalars(select(Pick))).all():
+            d = pick_dict(p)
+            res = d["result"]
+            out = "open" if p.status == "open" else "win" if d["win"] else "loss" if d["win"] is False else "nodata"
+            summary = {"target1": "target 1 reached", "target2": "target 2 reached", "stopped": "stop hit", "expired": "time window ended", "nodata": "no price data"}.get(res, "open")
+            items.append({"kind": "pick", "id": p.id, "at": d["created_at"], "chain": p.chain, "token_address": p.token_address, "symbol": p.token_symbol, "score": d["score"],
+                          "entry_price": d["entry_price"], "outcome": out, "result": res, "summary": summary, "return": d["realised_return"] if p.status == "closed" else d.get("current_return"),
+                          "closed_at": d["closed_at"], "reasons": d["reasons"][:3], "lesson": d["lesson"]})
+    if kind in ("all", "signals"):
+        for s in (await session.scalars(select(Signal))).all():
+            d = signal_dict(s)
+            best = next((d[k] for k in ("return_24h", "return_6h", "return_1h", "return_15m") if d[k] is not None), None)
+            out = "open" if s.status in ("pending", "partial") and best is None else "nodata" if best is None else "win" if best > 0 else "loss"
+            items.append({"kind": "signal", "id": s.id, "at": d["detected_at"], "chain": s.chain, "token_address": s.token_address, "symbol": s.token_symbol, "score": d["score"],
+                          "level": d["level"], "independent_buyers": d["independent_buyers"], "entry_price": d["entry_price"], "outcome": out, "result": d["status"],
+                          "summary": ("best evaluated horizon: " + ("%+.0f%%" % (best * 100)) if best is not None else "not evaluated yet"), "return": best,
+                          "max_gain": d["max_gain"], "max_drawdown": d["max_drawdown"], "reasons": d["reasons"][:3]})
+    if outcome:
+        items = [i for i in items if i["outcome"] == outcome]
+    items.sort(key=lambda i: i["at"], reverse=True)
+    wins, losses = sum(1 for i in items if i["outcome"] == "win"), sum(1 for i in items if i["outcome"] == "loss")
+    return {"total": len(items), "wins": wins, "losses": losses, "items": items[offset:offset + limit]}
