@@ -262,9 +262,9 @@ function renderWatch(){
  const rows=state.data.watch;
  const form=`<div class="sub"><input type="search" id="wq" style="min-width:min(460px,100%)" placeholder="Add any token to the watchlist by contract address…"><button class="btn" id="wadd">＋ Add</button><span class="m" style="font-size:12px">It is checked for safety first; re-checked every 5 minutes after that.</span></div>`;
  if(!rows.length)return form+signalsBlock()+`<div class="empty">Pin tokens with ☆ in Hot Tokens, or paste a contract above.</div>`;
- return form+signalsBlock()+`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Δ 5m</th><th>Δ 1h</th><th>Mkt cap</th><th>Liquidity</th><th>Smart</th><th>Checked</th><th class="l"></th></tr></thead><tbody>${rows.map(w=>`<tr>
+ return form+signalsBlock()+`<div class="wrap"><table><thead><tr><th class="l">Token</th><th>Price</th><th>Δ 5m</th><th>Δ 1h</th><th>Mkt cap</th><th>Liquidity</th><th>Smart wallets (24h)</th><th>Checked</th><th class="l"></th></tr></thead><tbody>${rows.map(w=>`<tr>
   <td class="l"><span class="sym">${esc(w.symbol||short(w.address))}</span><span class="chain">${esc(w.chain)}</span></td><td>${w.price_usd==null?"—":"$"+Number(w.price_usd).toPrecision(4)}</td>
-  <td>${pct(w.change_5m)}</td><td>${pct(w.change_1h)}</td><td>${money(w.market_cap_usd)}</td><td>${money(w.liquidity_usd)}</td><td>${w.smart_degen_count??"—"}</td><td class="m">${ago(w.refreshed_at)}</td>
+  <td>${pct(w.change_5m)}</td><td>${pct(w.change_1h)}</td><td title="${esc(w.market_cap_source||"provider")}">${money(w.market_cap_usd)}</td><td>${money(w.liquidity_usd)}</td><td>${w.smart_buyers_24h||w.smart_sellers_24h?`<span class="up">${w.smart_buyers_24h} buy</span> · <span class="down">${w.smart_sellers_24h} sell</span> <span class="m">net ${usd(w.smart_net_usd_24h)}</span>`:(w.smart_degen_count!=null?w.smart_degen_count+" tagged":"none in 24h")}</td><td class="m">${ago(w.refreshed_at)}</td>
   <td class="l"><a href="${gmgn(w.chain,w.address)}" target="_blank" rel="noopener">GMGN↗</a> <button class="btn" data-unwatch="${esc(w.chain)}|${esc(w.address)}">remove</button></td></tr>`).join("")}</tbody></table></div>`}
 
 const isWatched=r=>state.data.watch.some(w=>w.chain===r.chain&&w.address===r.address);
@@ -913,6 +913,7 @@ function drawTokenTrades(){
 
 /* ---------- Languages: English (left-to-right) and Persian (right-to-left) ---------- */
 const FA={
+"Smart wallets (24h)":"کیف‌های هوشمند (۲۴ ساعت)","none in 24h":"در ۲۴ ساعت هیچ","tagged":"برچسب‌خورده",
 "First seen":"اولین مشاهده","Early entries":"ورودهای زودهنگام","No data":"بدون داده","all scores":"همه امتیازها","7 days":"۷ روز","14 days":"۱۴ روز","30 days":"۳۰ روز","24h win rate":"نرخ برد ۲۴ ساعته","Entry price":"قیمت ورود","Entry ":"ورود","Evidence ":"شواهد",
 "Win rate by score:":"نرخ برد به تفکیک امتیاز:","Most common reasons for losses:":"رایج‌ترین دلایل باخت:","Evidence weights now:":"وزن شواهد اکنون:","Default weights are in force until 10 picks have been judged.":"تا زمانی که ۱۰ پیک قضاوت نشده‌اند وزن‌های پیش‌فرض برقرارند.",
 "- not enough closed positions yet":"- هنوز موقعیت بسته کافی نیست","wallets without provider data are listed last":"کیف‌های بدون داده ارائه‌دهنده آخر فهرست می‌آیند",
@@ -991,6 +992,7 @@ const FA={
 };
 /* sentences the backend writes (pick reasons, post-mortems, signal reasons): matched by pattern, numbers are kept */
 const FA_RX=[
+ [/(\d+) buy\b/,"$1 خرید"],[/(\d+) sell\b/,"$1 فروش"],
  [/min score (\d+) · t1 \+(\d+)% · stop −(\d+)%/,"حداقل امتیاز $1 · هدف۱ +$2٪ · استاپ −$3٪"],
  [/smart money is net selling \((\d+) sellers vs (\d+) buyers, (\d+) exits\)/,"پول هوشمند فروشنده خالص است ($1 فروشنده در برابر $2 خریدار، $3 خروج)"],
  [/price is (\d+)% below its peak/,"قیمت $1٪ زیر اوج است"],[/price within (\d+)% of its peak/,"قیمت در $1٪ اوج است"],

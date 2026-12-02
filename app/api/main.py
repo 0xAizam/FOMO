@@ -600,7 +600,7 @@ def _watchlist_dict(item: WatchlistItem) -> dict:
         "price_usd": payload.get("price_usd"),
         "change_5m": payload.get("change_5m"),
         "change_1h": payload.get("change_1h"),
-        "market_cap_usd": payload.get("market_cap_usd"),
+        "market_cap_usd": payload.get("market_cap_usd"), "market_cap_source": payload.get("market_cap_source"),
         "liquidity_usd": payload.get("liquidity_usd"),
         "volume_usd": payload.get("volume_usd"),
         "holders": payload.get("holders"),
@@ -613,7 +613,9 @@ def _watchlist_dict(item: WatchlistItem) -> dict:
 
 @app.get("/watchlist")
 async def watchlist_list(session: AsyncSession = Depends(get_session)):
-    return [_watchlist_dict(item) for item in await watchlist_service.list_items(session)]
+    rows = [_watchlist_dict(item) for item in await watchlist_service.list_items(session)]
+    await watchlist_service.enrich_rows(session, rows)
+    return rows
 
 
 @app.post("/watchlist", status_code=201)

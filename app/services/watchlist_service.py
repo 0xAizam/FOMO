@@ -91,6 +91,7 @@ async def refresh_watchlist(session: AsyncSession, settings: Settings,
             # references, volumes) — flatten it into the row before falling
             # back to the kline feed for anything still missing.
             _flatten_price_block(info if isinstance(info, dict) else {}, row)
+            _fill_market_cap(info if isinstance(info, dict) else {}, row)
             if row.get("change_5m") is None or row.get("change_1h") is None:
                 await _merge_kline_changes(client, item.chain, item.address, row)
             if row.get("address") is None:
@@ -120,6 +121,17 @@ async def refresh_watchlist(session: AsyncSession, settings: Settings,
             LOGGER.warning("watchlist refresh failed %s/%s: %s",
                            item.chain, item.address[:10], exc)
     return {"items": len(items), "refreshed": refreshed, "moved": moved, "errors": errors}
+
+
+def _fill_market_cap(info: dict[str, Any], row: dict[str, Any]) -> None:
+    """Market cap = price x circulating supply (total supply when that is all there is), same rule as the inspector. Never invented: stays empty without both numbers."""
+    if row.get("market_cap_usd"):
+        return
+    price = row.get("price_usd") or _number((info.get("price") or {}).get("price") if isinstance(info.get("price"), dict) else None)
+    supply = _number(info.get("circulating_supply")) or _number(info.get("total_supply"))
+    if price and supply:
+        row["market_cap_usd"] = float(price) * float(supply)
+        row["market_cap_source"] = "price x supply"
 
 
 def _flatten_price_block(info: dict[str, Any], row: dict[str, Any]) -> None:
@@ -207,3 +219,38 @@ async def _merge_kline_changes(client: GmgnClient, chain: str, address: str,
         row["change_5m"] = change_over(300)
     if row.get("change_1h") is None:
         row["change_1h"] = change_over(3600)
+
+
+async def enrich_rows(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Fill the gaps of the cached provider rows from data we already store, saying where each number came from:
+
+    * ``market_cap_usd`` - the hot-token list, else the latest stored token snapshot (``market_cap_source``);
+    * ``smart_buyers_24h`` / ``smart_sellers_24h`` / ``smart_net_usd_24h`` - our own stored smart-money trades of the last 24 hours
+      (the provider's ``smart_degen_count`` is only a tag count and is missing for many chains)."""
+    from datetime import timedelta
+
+    from app.database.models import SmartMoneyTrade, TokenSnapshot
+    from app.services.smart_money import load_snapshot
+
+    hot, _ = await load_snapshot(session, "hot_tokens")
+    hot_by = {(r.get("chain"), str(r.get("address", "")).lower()): r for r in (hot or [])}
+    since = datetime.now(UTC) - timedelta(hours=24)
+    for row in rows:
+        key = (row["chain"], row["address"].lower())
+        h = hot_by.get(key) or {}
+        if not row.get("market_cap_usd"):
+            if h.get("market_cap_usd"):
+                row["market_cap_usd"], row["market_cap_source"] = h["market_cap_usd"], "hot-token list"
+            else:
+                snap = await session.scalar(select(TokenSnapshot).where(TokenSnapshot.chain == row["chain"], TokenSnapshot.token_address == row["address"],
+                                                                        TokenSnapshot.market_cap_usd.is_not(None)).order_by(TokenSnapshot.at.desc()).limit(1))
+                if snap is not None:
+                    row["market_cap_usd"], row["market_cap_source"] = float(snap.market_cap_usd), "stored snapshot"
+        trades = (await session.scalars(select(SmartMoneyTrade).where(
+            SmartMoneyTrade.chain == row["chain"], SmartMoneyTrade.token_address == row["address"], SmartMoneyTrade.traded_at >= since))).all()
+        buyers = {t.wallet for t in trades if t.side == "buy"}
+        sellers = {t.wallet for t in trades if t.side == "sell"}
+        row["smart_buyers_24h"], row["smart_sellers_24h"] = len(buyers), len(sellers)
+        row["smart_net_usd_24h"] = sum(float(t.amount_usd or 0) * (1 if t.side == "buy" else -1) for t in trades)
+        if row.get("smart_degen_count") is None and h.get("smart_degen_count") is not None:
+            row["smart_degen_count"] = h["smart_degen_count"]
