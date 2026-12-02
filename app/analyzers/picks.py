@@ -309,7 +309,8 @@ def postmortem(p: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     sells, buys = after.get("smart_sell_usd") or 0, after.get("smart_buy_usd") or 0
     if sells or buys:
         if sells > buys:
-            after_lines.append(f"After the entry smart money SOLD ${sells:,.0f} ({after.get('smart_sellers', 0)} wallets) and bought only ${buys:,.0f}: the wallets behind the pick were leaving.")
+            n_s = after.get("smart_sellers", 0)
+            after_lines.append(f"After the entry smart money SOLD ${sells:,.0f} ({n_s} wallet{'s' if n_s != 1 else ''}) and bought only ${buys:,.0f}: selling pressure from tracked wallets.")
         else:
             after_lines.append(f"After the entry smart money kept buying (${buys:,.0f} bought, ${sells:,.0f} sold).")
     else:
