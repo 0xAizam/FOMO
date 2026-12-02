@@ -448,6 +448,23 @@ def format_pick_result(p: dict[str, Any]) -> str:
     return "\n".join(lines)[:4000]
 
 
+def format_hype(data: dict[str, Any], limit: int = 8) -> str:
+    """The most hyped tokens and what each source says (paid promotion is labelled as such)."""
+    icon = {"high": "🔥", "medium": "🟠", "low": "🟡", "none": "⚪"}
+    lines = ["📣 <b>TOKEN HYPE</b>", DIVIDER]
+    src = data.get("sources", {})
+    lines.append("Sources: " + " · ".join(f"{'✅' if src.get(k) else '❌'} {n}" for k, n in (("dexscreener", "DexScreener"), ("gmgn_searches", "GMGN searches"), ("x_posts", "followed X posts"))))
+    if not data["items"]:
+        lines.append("Nothing to show yet: the worker has not completed a hype pass.")
+    for i in data["items"][:limit]:
+        name = escape(str(i.get("symbol") or short(i["address"])))
+        lines += ["", f"{icon.get(i['level'], '•')} <b>{name}</b> {CHAIN_EMOJI.get(i['chain'], '')}<i>{escape(i['chain'])}</i> · hype <b>{i['score']:.0f}</b> ({i['level']})"]
+        lines += [f"• {escape(e)}" for e in i["evidence"][:3]]
+        lines.append(f"<code>{escape(i['address'])}</code>")
+    lines += ["", "<i>X search cannot be read without an X API key, so organic X buzz is seen only for followed posts. Boosts are paid promotion. Not financial advice.</i>"]
+    return "\n".join(lines)[:4000]
+
+
 def format_history(data: dict[str, Any], limit: int = 10) -> str:
     """The latest picks and signals with how each one ended."""
     icon = {"win": "✅", "loss": "❌", "open": "⏳", "nodata": "❔"}

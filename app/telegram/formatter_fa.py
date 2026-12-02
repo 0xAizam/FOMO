@@ -192,7 +192,7 @@ HELP_FA = (
     "/hot — توکن‌های داغ\n/smart — خرید پول هوشمند\n/wallets — کیف پول‌های فعال\n/alerts — هشدارهای اخیر\n"
     "/check &lt;قرارداد&gt; — بررسی ایمنی، هولدرها و اینکه چه کسانی توکن را دارند\n/trades &lt;قرارداد&gt; — خرید و فروش‌های واقعی یک توکن (ساختگی‌ها پنهان)\n"
     "/good [شبکه] — کیف‌هایی که پیش از پامپ وارد و پیش از دامپ خارج می‌شوند\n/picks — توکن‌های پیشنهادی رادار با هدف و استاپ و سابقه عملکرد\n"
-    "/history — همه پیک‌ها و سیگنال‌ها و نتیجه هر کدام\n/app — باز کردن داشبورد کامل داخل تلگرام\n/lang — تغییر زبان / Language\n"
+    "/history — همه پیک‌ها و سیگنال‌ها و نتیجه هر کدام\n/hype — توکن‌هایی با بیشترین تبلیغ، جستجو و پست‌های دنبال‌شده X\n/app — باز کردن داشبورد کامل داخل تلگرام\n/lang — تغییر زبان / Language\n"
     "/mute · /unmute — قطع یا از سرگیری هشدارها"
 )
 
@@ -207,4 +207,26 @@ def format_good_traders_fa(rows: list[dict[str, Any]], limit: int = 8) -> str:
         dump = f"{m['pre_dump_rate']:.0%} از {m['exits_judged']}" if m.get("pre_dump_rate") is not None else "—"
         lines.append(f"{i}. <code>{escape(r.get('name') or short(r['wallet']))}</code> <i>{escape(r['chain'])}</i> · امتیاز <b>{r['score']:.0f}</b> · {r['positions']} معامله · برد {m['win_rate']:.0%} · پامپ‌های گرفته‌شده {pump} · دامپ‌های دورزده‌شده {dump}")
     lines.append("<i>بر پایه معاملات ذخیره‌شده و قیمت‌های مشاهده‌شده؛ سابقه وعده نیست.</i>")
+    return _l(*lines)[:4000]
+
+
+def format_hype_fa(data: dict[str, Any], limit: int = 8) -> str:
+    icon = {"high": "🔥", "medium": "🟠", "low": "🟡", "none": "⚪"}
+    level = {"high": "زیاد", "medium": "متوسط", "low": "کم", "none": "هیچ"}
+    src = data.get("sources", {})
+    lines = ["📣 <b>هایپ توکن‌ها</b>", DIVIDER, "منابع: " + " · ".join(f"{'✅' if src.get(k) else '❌'} {n}" for k, n in (("dexscreener", "DexScreener"), ("gmgn_searches", "جستجوهای GMGN"), ("x_posts", "پست‌های دنبال‌شده X")))]
+    if not data["items"]:
+        lines.append("هنوز چیزی برای نمایش نیست: worker هنوز یک دور هایپ را کامل نکرده.")
+    for i in data["items"][:limit]:
+        name = escape(str(i.get("symbol") or short(i["address"])))
+        lines += ["", f"{icon.get(i['level'], '•')} <b>{name}</b> {CHAIN_EMOJI.get(i['chain'], '')}<i>{escape(i['chain'])}</i> · هایپ <b>{i['score']:.0f}</b> ({level.get(i['level'], '')})"]
+        for e in i["evidence"][:3]:
+            e = re.sub(r"(\d+) active DexScreener boosts \(paid promotion, not organic\)", r"\1 بوست فعال DexScreener (تبلیغ پولی، نه ارگانیک)", e)
+            e = re.sub(r"first seen in the boost feed in the last 3 hours", "در ۳ ساعت گذشته برای اولین بار در فید بوست دیده شد", e)
+            e = re.sub(r"#(\d+) in GMGN's hot searches right now", r"رتبه \1 در جستجوهای داغ GMGN همین حالا", e)
+            e = re.sub(r"(\d+) tracked X post\(s\): about ([\d,]+) engagement/hour, ([\d,]+) in total", r"\1 پست دنبال‌شده X: حدود \2 تعامل در ساعت، مجموع \3", e)
+            e = re.sub(r"links: ", "لینک‌ها: ", e)
+            lines.append(f"• {escape(e)}")
+        lines.append(f"<code>{escape(i['address'])}</code>")
+    lines += ["", "<i>جستجوی X بدون کلید API ممکن نیست، پس هایپ ارگانیک X فقط برای پست‌های دنبال‌شده دیده می‌شود. بوست‌ها تبلیغ پولی‌اند. توصیه مالی نیست.</i>"]
     return _l(*lines)[:4000]

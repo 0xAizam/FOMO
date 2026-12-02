@@ -26,6 +26,7 @@ from app.telegram.formatter import (
     format_history,
     format_holders,
     format_hot_list,
+    format_hype,
     format_inspection,
     format_picks,
     format_smart_list,
@@ -43,6 +44,7 @@ from app.telegram.formatter_fa import (
     HELP_FA,
     format_good_traders_fa,
     format_history_fa,
+    format_hype_fa,
     format_picks_fa,
 )
 
@@ -63,6 +65,7 @@ HELP = (
     "/app — open the full dashboard inside Telegram (when configured)\n"
     "/picks — the radar's recommended tokens with targets and stop, and its track record\n"
     "/history — every pick and signal and how it ended\n"
+    "/hype — tokens with the most promotion, searches and followed X posts\n"
     "/lang " + chr(8212) + " Persian or English messages / زبان فارسی\n"
     "Under every token message: 🔍 Check · 👥 Holders · 🧾 Trades · 📈 5m / 15m / 1h chart buttons\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
@@ -755,6 +758,16 @@ class TelegramHub:
             await query.answer("✅")
             await query.message.answer("✅ زبان فارسی انتخاب شد. پیک‌ها، نتیجه‌ها، تاریخچه و راهنما حالا فارسی می‌آیند." if code == "fa"
                                        else "✅ English selected. Picks, results, history and help now come in English.")
+
+        @router.message(Command("hype"))
+        async def hype_cmd(message: Message) -> None:
+            if not await guard(message):
+                return
+            from app.services import hype as hype_service
+
+            async with self._session_factory() as session:
+                data = await hype_service.ranking(session, limit=8)
+            await message.answer(format_hype_fa(data) if self.lang_of(message.chat.id) == "fa" else format_hype(data), parse_mode="HTML")
 
         @router.message(Command("history"))
         async def history_cmd(message: Message) -> None:

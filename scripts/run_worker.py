@@ -83,6 +83,24 @@ async def picks_loop(settings, hub, client) -> None:
         await asyncio.sleep(60)
 
 
+async def hype_loop(client) -> None:
+    """Promotion, searches and followed X posts, every 10 minutes (public endpoints only, no key)."""
+    import httpx
+
+    from app.services import hype as _hype
+
+    while True:
+        try:
+            async with httpx.AsyncClient(timeout=20) as http, SessionLocal() as session:
+                res = await _hype.refresh(session, http, client)
+                LOGGER.info("Hype: %s promoted tokens, %s searched, %s X posts sampled (dexscreener=%s)", res["tokens"], res["ranked"], res["posts_sampled"], res["dexscreener"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("hype refresh failed; retrying")
+        await asyncio.sleep(600)
+
+
 async def run() -> None:
     settings = get_settings()
     legacy = settings.fomo_pipeline_enabled
@@ -105,6 +123,7 @@ async def run() -> None:
     ) if settings.gmgn_enabled else None
     fomo_site = FomoSiteService(settings) if settings.fomo_site_enabled else None
     picks_task = asyncio.create_task(picks_loop(settings, hub, gmgn_client)) if settings.signals_enabled else None
+    hype_task = asyncio.create_task(hype_loop(gmgn_client))
     await ensure_schema()  # Alembic migrations, never create_all
     last_onchain_scan = 0.0
     last_gmgn_enrich = 0.0
@@ -356,6 +375,8 @@ async def run() -> None:
         if picks_task is not None:
             picks_task.cancel()
             await asyncio.gather(picks_task, return_exceptions=True)
+        hype_task.cancel()
+        await asyncio.gather(hype_task, return_exceptions=True)
         manager_task.cancel()
         await asyncio.gather(manager_task, return_exceptions=True)
         if bot_task is not None:

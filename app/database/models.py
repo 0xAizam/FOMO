@@ -701,3 +701,23 @@ class Pick(Base):
     story: Mapped[dict | None] = mapped_column(JSON)  # post-mortem written when the pick closes
     model_version: Mapped[int] = mapped_column(default=0)
     __table_args__ = (Index("ix_picks_token", "chain", "token_address", "created_at"), Index("ix_picks_status", "status"))
+
+
+class HypePost(Base):
+    """An X (Twitter) post about a token that someone asked the app to follow, with its engagement sampled over time."""
+
+    __tablename__ = "hype_posts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chain: Mapped[str] = mapped_column(String(20))
+    token_address: Mapped[str] = mapped_column(String(120))
+    tweet_id: Mapped[str] = mapped_column(String(32), unique=True)
+    author: Mapped[str | None] = mapped_column(String(60))
+    text: Mapped[str | None] = mapped_column(Text)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    likes: Mapped[int | None]
+    replies: Mapped[int | None]
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    samples: Mapped[list | None] = mapped_column(JSON)  # [{"t": iso, "likes": n, "replies": n}]
+    status: Mapped[str] = mapped_column(String(12), default="ok")  # ok | unavailable
+    __table_args__ = (Index("ix_hype_posts_token", "chain", "token_address"),)
