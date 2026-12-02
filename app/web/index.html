@@ -922,6 +922,7 @@ let cd=15;setInterval(()=>{cd--;if(cd<=0){cd=15;load()}$("#cd").textContent=cd},
 async function tgBoot(){
  /* Opened from the Telegram bot (Mini App): sign in with Telegram's signed data; the server checks the access list. */
  if(!/tgWebAppData=/.test(location.hash))return "";
+ document.querySelector("main").innerHTML=`<div class="empty">Signing in with Telegram…</div>`;
  try{
   await new Promise((ok,no)=>{const sc=document.createElement("script");sc.src="https://telegram.org/js/telegram-web-app.js";sc.onload=ok;sc.onerror=()=>no(new Error("Could not load the Telegram script"));document.head.appendChild(sc)});
   const W=window.Telegram.WebApp;W.ready();W.expand();document.body.classList.add("tg");
