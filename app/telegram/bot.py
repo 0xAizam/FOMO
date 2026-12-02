@@ -39,6 +39,12 @@ from app.telegram.formatter import (
     token_buttons,
     token_links,
 )
+from app.telegram.formatter_fa import (
+    HELP_FA,
+    format_good_traders_fa,
+    format_history_fa,
+    format_picks_fa,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +63,7 @@ HELP = (
     "/app — open the full dashboard inside Telegram (when configured)\n"
     "/picks — the radar's recommended tokens with targets and stop, and its track record\n"
     "/history — every pick and signal and how it ended\n"
+    "/lang " + chr(8212) + " Persian or English messages / زبان فارسی\n"
     "Under every token message: 🔍 Check · 👥 Holders · 🧾 Trades · 📈 5m / 15m / 1h chart buttons\n"
     "/wallet &lt;address&gt; [chain] — wallet PnL, win rate, early-entry score · /track · /untrack\n"
     "/signals — recent watchlist dump-then-pump signals\n"
@@ -98,6 +105,7 @@ class TelegramHub:
         # Users added through the bot (/adduser). Users listed in .env are admins.
         self.dynamic_users: set[str] = set()
         self.names: dict[int, str] = {}  # chat id -> username/id that registered it
+        self.langs: dict[int, str] = {}  # chat id -> 'fa' | 'en' (default en)
         self._pending_add: set[int] = set()  # admin chats that tapped "Add user" and now owe us a username
         self._bot = None
         self._dispatcher = None
@@ -124,6 +132,7 @@ class TelegramHub:
             self.muted.update(int(c) for c in payload.get("muted", []))
             self.dynamic_users.update(normalize_user(u) for u in payload.get("users", []))
             self.names.update({int(c): str(n) for c, n in (payload.get("names") or {}).items()})
+            self.langs.update({int(c): str(v) for c, v in (payload.get("langs") or {}).items() if v in ("fa", "en")})
 
     async def _save_chats(self) -> None:
         if not self._session_factory:
@@ -133,6 +142,7 @@ class TelegramHub:
                 "chats": sorted(self.chats), "muted": sorted(self.muted),
                 "users": sorted(self.dynamic_users),
                 "names": {str(c): n for c, n in self.names.items()},
+                "langs": {str(c): v for c, v in self.langs.items()},
             })
             await session.commit()
 
@@ -185,8 +195,11 @@ class TelegramHub:
             self._bot = Bot(self._token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         return self._bot
 
+    def lang_of(self, chat_id: int) -> str:
+        return self.langs.get(chat_id, "en")
+
     async def send(self, message: str, html: bool = False, chat_ids: list[int] | None = None,
-                   token: tuple[str, str] | None = None) -> bool:
+                   token: tuple[str, str] | None = None, fa: str | None = None) -> bool:
         """Broadcast to every registered, un-muted chat. Plain text unless html=True. ``token=(chain, address)`` adds the token buttons."""
         if not self.enabled:
             return False
@@ -202,7 +215,7 @@ class TelegramHub:
         for chat in targets:
             try:
                 await bot.send_message(
-                    chat, message, parse_mode="HTML" if html else None,
+                    chat, fa if (fa and self.lang_of(chat) == "fa") else message, parse_mode="HTML" if html else None,
                     disable_web_page_preview=True, reply_markup=markup,
                 )
                 sent = True
@@ -303,7 +316,8 @@ class TelegramHub:
             await self._save_chats()
             greeting = "✅ Registered — new alerts will be pushed here.\n\n" if new else "👋 Welcome back.\n\n"
             admin = self.is_admin(message.chat.id, who.username, who.id)
-            await message.answer(greeting + HELP + (ADMIN_HELP if admin else "") + self.extra_help(admin), reply_markup=keyboard_for(message))
+            fa = self.lang_of(message.chat.id) == "fa"
+            await message.answer(greeting + (HELP_FA if fa else HELP) + (ADMIN_HELP if admin else "") + self.extra_help(admin), reply_markup=keyboard_for(message))
 
         async def admin_guard(message: Message) -> bool:
             if not await guard(message):
@@ -439,7 +453,7 @@ class TelegramHub:
         @router.message(Command("help"))
         async def help_(message: Message) -> None:
             if await guard(message):
-                await message.answer(HELP, reply_markup=keyboard_for(message))
+                await message.answer(HELP_FA if self.lang_of(message.chat.id) == "fa" else HELP, reply_markup=keyboard_for(message))
 
         @router.message(Command("hot"))
         @router.message(F.text == "🔥 Hot")
@@ -722,6 +736,26 @@ class TelegramHub:
                                  reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📊 Open dashboard", web_app=WebAppInfo(url=url))]]),
                                  parse_mode="HTML")
 
+        @router.message(Command("lang"))
+        async def lang_cmd(message: Message) -> None:
+            if not await guard(message):
+                return
+            rows = [[InlineKeyboardButton(text="🇬🇧 English", callback_data="lang:en"), InlineKeyboardButton(text="🇮🇷 فارسی", callback_data="lang:fa")]]
+            await message.answer("🌐 Choose the language of the messages / زبان پیام‌ها را انتخاب کنید", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+        @router.callback_query(F.data.startswith("lang:"))
+        async def lang_pick(query: CallbackQuery) -> None:
+            code = (query.data or "")[5:]
+            chat = query.message.chat.id if query.message else None
+            if code not in ("fa", "en") or chat is None or not self.is_allowed(chat, query.from_user.username, query.from_user.id):
+                await query.answer()
+                return
+            self.langs[chat] = code
+            await self._save_chats()
+            await query.answer("✅")
+            await query.message.answer("✅ زبان فارسی انتخاب شد. پیک‌ها، نتیجه‌ها، تاریخچه و راهنما حالا فارسی می‌آیند." if code == "fa"
+                                       else "✅ English selected. Picks, results, history and help now come in English.")
+
         @router.message(Command("history"))
         async def history_cmd(message: Message) -> None:
             if not await guard(message):
@@ -730,7 +764,8 @@ class TelegramHub:
 
             async with self._session_factory() as session:
                 data = await picks_service.history(session, "all", None, 10, 0)
-            await message.answer(format_history(data), parse_mode="HTML")
+            fa = self.lang_of(message.chat.id) == "fa"
+            await message.answer(format_history_fa(data) if fa else format_history(data), parse_mode="HTML")
 
         @router.message(Command("picks"))
         async def picks_cmd(message: Message) -> None:
@@ -745,7 +780,8 @@ class TelegramHub:
                 rows = (await session.scalars(select(Pick).where(Pick.status == "open").order_by(Pick.score.desc()))).all()
                 record = await picks_service.track_record(session)
                 items = [picks_service.pick_dict(p) for p in rows]
-            await message.answer(format_picks(items, record))
+            fa = self.lang_of(message.chat.id) == "fa"
+            await message.answer(format_picks_fa(items, record) if fa else format_picks(items, record))
 
         @router.message(Command("good"))
         async def good_cmd(message: Message, command: CommandObject) -> None:
@@ -755,7 +791,8 @@ class TelegramHub:
 
             async with self._session_factory() as session:
                 rows = await trader_db.good_traders(session, chain_arg(command))
-            await message.answer(format_good_traders(rows))
+            fa = self.lang_of(message.chat.id) == "fa"
+            await message.answer(format_good_traders_fa(rows) if fa else format_good_traders(rows))
 
         @router.message(Command("trades"))
         async def trades_cmd(message: Message, command: CommandObject) -> None:

@@ -112,6 +112,23 @@ body.mob #more .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 body.mob #more .grid button{background:var(--panel2);border:1px solid var(--line);border-radius:14px;color:var(--text);padding:14px 4px;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:5px;cursor:pointer}
 body.mob #more .grid button .i{font-size:22px}
 body.mob #more .grid button.on{border-color:var(--gold);color:var(--gold)}
+
+/* ---------- right-to-left (Persian): the page mirrors, numbers, addresses and charts stay left-to-right ---------- */
+html[dir=rtl] body{font-family:Tahoma,"Segoe UI",system-ui,sans-serif}
+html[dir=rtl] th,html[dir=rtl] td{text-align:left}
+html[dir=rtl] td,html[dir=rtl] .card .v,html[dir=rtl] .card .k{unicode-bidi:plaintext}
+html[dir=rtl] th.l,html[dir=rtl] td.l{text-align:right}
+html[dir=rtl] .chain{margin-left:0;margin-right:6px}
+html[dir=rtl] .story ul{padding-left:0;padding-right:18px}
+html[dir=rtl] #drawer{right:auto;left:0;border-left:0;border-right:1px solid var(--line);transform:translateX(-100%)}
+html[dir=rtl] #drawer.open{transform:none}
+html[dir=rtl] th.sorted::after{content:" ▼"}
+html[dir=rtl] code,html[dir=rtl] .chain,html[dir=rtl] .sym,html[dir=rtl] canvas,html[dir=rtl] svg,html[dir=rtl] .num{direction:ltr;unicode-bidi:isolate}
+html[dir=rtl] input[type=search],html[dir=rtl] input[type=text],html[dir=rtl] textarea{text-align:right}
+html[dir=rtl] body.mob table.mc td{text-align:right}
+html[dir=rtl] .seg button:first-child{border-radius:0 8px 8px 0}
+html[dir=rtl] .seg button:last-child{border-radius:8px 0 0 8px}
+#lang{font-weight:700;min-width:38px}
 </style>
 </head>
 <body>
@@ -126,6 +143,7 @@ body.mob #more .grid button.on{border-color:var(--gold);color:var(--gold)}
     <input type="search" id="q" placeholder="Search · or paste a contract + Enter">
     <div class="seg" id="chains"></div>
     <label class="chk"><input type="checkbox" id="safe"> hide risky</label>
+    <button class="btn" id="lang" title="Language / زبان">فا</button>
     <button class="btn" id="refresh">↻ <span id="cd">15</span>s</button>
   </div>
   <nav id="tabs"></nav>
@@ -369,7 +387,7 @@ function renderInspect(){
  ${m?receivedBox(m):""}
  ${h?`<h3>Bubble map <span class="m" style="font-size:12px">(top ${m.listed_holders} holders, ${pc(m.coverage_pct)} of supply · bubble = % of supply)</span></h3>
  <div class="wrap" style="padding:8px"><svg id="bubbles" viewBox="0 0 900 520" style="width:100%;height:auto;background:#0e131c;border-radius:8px"></svg>
- <div style="padding:6px 4px;font-size:12px;color:var(--mute)">${[["bought","bought on market"],["received","received (amber ring)"]].map(([k,l])=>`<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ORIGIN_COL[k]}"></span> ${l}</span>`).join("")}${["dev","bundler","insider","sniper","smart_money","kol","pool"].map(k=>`<span style="margin-right:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ROLE_COL[k]}"></span> ${k.replace("_"," ")}</span>`).join("")}<span><span style="color:#5b9dff">◆</span> same funder · <span style="color:#f2b544">◆</span> same token sender</span></div></div>
+ <div style="padding:6px 4px;font-size:12px;color:var(--mute)">${[["bought","bought on market"],["received","received (amber ring)"]].map(([k,l])=>`<span style="margin-inline-end:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ORIGIN_COL[k]}"></span> ${l}</span>`).join("")}${["dev","bundler","insider","sniper","smart_money","kol","pool"].map(k=>`<span style="margin-inline-end:12px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ROLE_COL[k]}"></span> ${k.replace("_"," ")}</span>`).join("")}<span><span style="color:#5b9dff">◆</span> same funder · <span style="color:#f2b544">◆</span> same token sender</span></div></div>
  <div class="card" style="margin:10px 0" id="bsel">${selPanel()}</div>
  <h3>Holders</h3><div class="wrap"><table><thead><tr><th class="l">#</th><th class="l">Wallet</th><th>% supply</th><th class="l">How it got the token</th><th class="l">Funded by</th><th class="l">Roles</th><th>Cluster</th></tr></thead><tbody>${h.nodes.map(n=>`<tr class="row" data-sel="${esc(n.address)}">
   <td class="l m">${n.rank}</td><td class="l"><code>${esc(short(n.address))}</code>${n.name?` <span class="m">${esc(n.name)}</span>`:""}</td><td>${pc(n.pct)}</td>
@@ -660,7 +678,7 @@ function renderAdmin(){
  if(a.me.account){
   html+=`<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">My API keys</h3>
    <div class="sub"><input id="adtname" placeholder="Key name"><button class="seg" data-adtoken="1" style="padding:6px 14px;cursor:pointer">Create key</button></div>
-   ${a.newToken?`<div class="empty" style="text-align:left"><b>Copy it now, it is shown once:</b> <code>${esc(a.newToken)}</code></div>`:""}
+   ${a.newToken?`<div class="empty" style="text-align:start"><b>Copy it now, it is shown once:</b> <code>${esc(a.newToken)}</code></div>`:""}
    ${(a.tokens||[]).length?`<div class="wrap"><table><thead><tr><th class="l">Name</th><th class="l">Kind</th><th class="l">Last used</th><th></th></tr></thead><tbody>${a.tokens.map(t=>`<tr><td class="l">${esc(t.name||"")}</td><td class="l">${t.kind}</td><td class="l m">${t.last_used_at?ago(t.last_used_at):"never"}</td><td><button class="seg" data-adtdel="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table></div>`:""}</div>`}
  if(a.staff){
   const st=a.stats;
@@ -722,7 +740,7 @@ function renderHistory(){
  const head=`<div class="cards"><div class="card"><div class="k">Entries</div><div class="v">${d.total}</div></div><div class="card"><div class="k">Wins</div><div class="v up">${d.wins}</div></div><div class="card"><div class="k">Losses</div><div class="v down">${d.losses}</div></div><div class="card"><div class="k">Hit rate (decided)</div><div class="v">${d.wins+d.losses?((d.wins/(d.wins+d.losses))*100).toFixed(0)+"%":"—"}</div></div></div>`;
  if(!d.items.length)return bar+head+`<div class="empty">Nothing matches yet.</div>`;
  return bar+head+d.items.map(i=>`<div class="card" style="margin-bottom:10px;${i.kind==="pick"?"cursor:pointer":""}" ${i.kind==="pick"?`data-story="${i.id}"`:""}>
-  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="font-size:18px">${ic[i.outcome]||"•"}</span><b>${esc(i.symbol||short(i.token_address))}</b> <span class="m">${EMOJI[i.chain]||""} ${esc(i.chain)}</span> <span class="chip" style="background:#2a3550;color:#8ab4ff">${i.kind==="pick"?"⭐ pick":"📡 signal"}</span><span class="m">${ago(i.at)}</span><span style="margin-left:auto">${i.return==null?"":`<b class="${i.return>=0?"up":"down"}">${(i.return*100).toFixed(1)}%</b>`}</span></div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="font-size:18px">${ic[i.outcome]||"•"}</span><b>${esc(i.symbol||short(i.token_address))}</b> <span class="m">${EMOJI[i.chain]||""} ${esc(i.chain)}</span> <span class="chip" style="background:#2a3550;color:#8ab4ff">${i.kind==="pick"?"⭐ pick":"📡 signal"}</span><span class="m">${ago(i.at)}</span><span style="margin-inline-start:auto">${i.return==null?"":`<b class="${i.return>=0?"up":"down"}">${(i.return*100).toFixed(1)}%</b>`}</span></div>
   <div class="m" style="margin-top:4px">${esc(i.summary)}${i.kind==="signal"?` · ${esc((i.level||"").replace("_"," "))} · ${i.independent_buyers} buyers${i.max_gain!=null?` · peak ${(i.max_gain*100).toFixed(0)}% / low ${(i.max_drawdown*100).toFixed(0)}%`:""}`:` · score ${i.score.toFixed(0)}`}</div>
   ${i.lesson&&i.lesson.length?`<div style="margin-top:4px;font-size:13px">📚 ${esc(i.lesson.join("; "))}</div>`:(i.reasons&&i.reasons.length?`<div class="m" style="margin-top:4px;font-size:12px">${esc(i.reasons.join(" · "))}</div>`:"")}
   ${i.kind==="pick"&&h.open[i.id]?storyHtml(h.story[i.id]):(i.kind==="pick"?`<div class="m" style="font-size:11px;margin-top:4px">tap for the full story ▾</div>`:"")}</div>`).join("")}
@@ -893,6 +911,160 @@ function drawTokenTrades(){
  <div class="m" style="font-size:11px;margin-top:4px">${esc(x.data.meta.note)}</div>`}
 
 
+/* ---------- Languages: English (left-to-right) and Persian (right-to-left) ---------- */
+const FA={
+"First seen":"اولین مشاهده","Early entries":"ورودهای زودهنگام","No data":"بدون داده","all scores":"همه امتیازها","7 days":"۷ روز","14 days":"۱۴ روز","30 days":"۳۰ روز","24h win rate":"نرخ برد ۲۴ ساعته","Entry price":"قیمت ورود","Entry ":"ورود","Evidence ":"شواهد",
+"Win rate by score:":"نرخ برد به تفکیک امتیاز:","Most common reasons for losses:":"رایج‌ترین دلایل باخت:","Evidence weights now:":"وزن شواهد اکنون:","Default weights are in force until 10 picks have been judged.":"تا زمانی که ۱۰ پیک قضاوت نشده‌اند وزن‌های پیش‌فرض برقرارند.",
+"- not enough closed positions yet":"- هنوز موقعیت بسته کافی نیست","wallets without provider data are listed last":"کیف‌های بدون داده ارائه‌دهنده آخر فهرست می‌آیند",
+"stage changes. A stage describes what the stored data shows; it is not a prediction.":"تغییر مرحله. هر مرحله آنچه داده ذخیره‌شده نشان می‌دهد را توصیف می‌کند و پیش‌بینی نیست.",
+"Outcomes use only candles after the entry and only horizons that have matured; score is null until a horizon matures.":"نتیجه‌ها فقط از کندل‌های بعد از ورود و افق‌های رسیده می‌آیند؛ تا رسیدن یک افق امتیاز خالی است.","need a known token creation time.":"نیاز به زمان ساخت مشخص توکن دارند.",
+"Returns are net of cost_pct round-trip cost. Outcomes fill in as 1h/6h/24h horizons mature.":"بازده‌ها پس از کسر هزینه رفت‌وبرگشت است. نتیجه‌ها با رسیدن افق‌های ۱ساعته/۶ساعته/۲۴ساعته پر می‌شوند.",
+"Small samples say little. Returns assume exits exactly at target/stop with a 3% round-trip cost; real slippage on thin tokens is worse. Not financial advice.":"نمونه‌های کوچک چیز زیادی نمی‌گویند. بازده‌ها فرض می‌کنند خروج دقیقاً در هدف/استاپ با ۳٪ هزینه رفت‌وبرگشت است؛ لغزش واقعی در توکن‌های کم‌عمق بدتر است. توصیه مالی نیست.",
+"A wallet 'qualifies' only with enough closed positions (8), judged entries (5) and judged exits (3), a positive net PnL and a score of at least 55. Outcomes use candle extremes when the early-entry tracker has them, otherwise prices observed in stored trades; unknown stays unknown. A record is not a promise.":"کیف پول فقط با ۸ موقعیت بسته، ۵ ورود قضاوت‌شده، ۳ خروج قضاوت‌شده، سود خالص مثبت و امتیاز دست‌کم ۵۵ «واجد شرایط» می‌شود. نتیجه‌ها وقتی ردیاب ورود زودهنگام کندل دارد از آن، وگرنه از قیمت معاملات ذخیره‌شده می‌آیند؛ نامعلوم نامعلوم می‌ماند. سابقه وعده نیست.",
+"Live accuracy":"دقت زنده","signals ·":"سیگنال ·","without data":"بدون داده","latest buy":"آخرین خرید","(fresh)":"(تازه)","buys spread over":"خریدها پخش شده در","not a single burst":"نه یک انفجار واحد","co buying":"خرید مشترک","direct transfer":"انتقال مستقیم","smart wallets net buying":"کیف هوشمند خریدار خالص","while the price is within":"در حالی که قیمت در","of its peak":"از اوج خود است","below its peak":"زیر اوج خود","good trader(s)":"تریدر خوب","pending":"در انتظار",
+"Token Radar":"رادار توکن","🧭 Overview":"🧭 نمای کلی","🔥 Hot Tokens":"🔥 توکن‌های داغ","🧠 Smart Money":"🧠 پول هوشمند","🔍 Inspector":"🔍 بازرس توکن","👛 Wallets":"👛 کیف پول‌ها",
+"⏱ Early Entries":"⏱ ورودهای زودهنگام","📡 Signals":"📡 سیگنال‌ها","⭐ Picks":"⭐ پیک‌ها","📜 History":"📜 تاریخچه","🏆 Good Traders":"🏆 تریدرهای خوب","🕸 Clusters":"🕸 خوشه‌ها",
+"🔄 Lifecycle":"🔄 چرخه عمر","⚖ Compare":"⚖ مقایسه","💬 AI":"💬 هوش مصنوعی","⚙ Settings":"⚙ تنظیمات","🤖 Bots":"🤖 ربات‌ها","🛡 Admin":"🛡 مدیریت","🔔 Alerts":"🔔 هشدارها","⭐ Watchlist":"⭐ دیده‌بان",
+"Hot":"داغ","Smart":"هوشمند","Traders":"تریدرها","More":"بیشتر","Overview":"نمای کلی","Inspector":"بازرس","Wallets":"کیف پول‌ها","Early Entries":"ورود زودهنگام","Signals":"سیگنال‌ها","Picks":"پیک‌ها","History":"تاریخچه",
+"Clusters":"خوشه‌ها","Lifecycle":"چرخه عمر","Compare":"مقایسه","AI":"هوش مصنوعی","Settings":"تنظیمات","Bots":"ربات‌ها","Admin":"مدیریت","Alerts":"هشدارها","Watchlist":"دیده‌بان",
+"Search · or paste a contract + Enter":"جستجو · یا آدرس قرارداد را بچسبانید و Enter بزنید","hide risky":"پنهان‌کردن پرخطرها","ALL":"همه","All":"همه","Any result":"هر نتیجه",
+"hot: …":"داغ: …","hot tokens:":"توکن‌های داغ:","smart money:":"پول هوشمند:","telegram:":"تلگرام:","waiting":"در انتظار","telegram: off":"تلگرام: خاموش","off":"خاموش",
+"Screening aid only, not financial advice. Check contract, liquidity and holders before acting.":"فقط ابزار غربالگری است و توصیه مالی نیست. پیش از اقدام قرارداد، نقدینگی و هولدرها را بررسی کنید.",
+"Loading…":"در حال بارگذاری…","Signing in with Telegram…":"ورود با تلگرام…","Load more":"بارگذاری بیشتر","Loading trades…":"بارگذاری معاملات…","Loading wallet…":"بارگذاری کیف پول…",
+"Ask the owner to add you to the access list, then reopen the app from the bot.":"از مالک بخواهید شما را به فهرست دسترسی اضافه کند و سپس برنامه را دوباره از ربات باز کنید.",
+"Tokens ranked":"توکن‌های رتبه‌بندی‌شده","Top token":"برترین توکن","Clean & hot (≥55)":"تمیز و داغ (≥۵۵)","With smart money":"با پول هوشمند",
+"Heat":"گرمی","Token":"توکن","Δ 5m":"Δ ۵ دقیقه","Δ 1h":"Δ ۱ ساعت","Mkt cap":"ارزش بازار","Market cap":"ارزش بازار","Liquidity":"نقدینگی","Volume":"حجم","Volume 24h":"حجم ۲۴ساعته","Smart wallets":"کیف‌های هوشمند","Signals ":"سیگنال‌ها","Risk":"ریسک",
+"Tokens bought":"توکن‌های خریداری‌شده","Live trades":"معاملات زنده","Active wallets":"کیف پول‌های فعال","Buy clusters":"خوشه‌های خرید","New entrants / exits":"ورودی‌های جدید / خروج‌ها",
+"Smart money is net buying":"پول هوشمند خریدار خالص است","Last buy":"آخرین خرید","Buys":"خرید","Sells":"فروش","Tokens":"توکن‌ها","Bought":"خریداری‌شده","Sold":"فروخته‌شده","Last trade":"آخرین معامله","Tags":"برچسب‌ها","Net":"خالص",
+"Wallet":"کیف پول","Chain":"شبکه","Score":"امتیاز","Positions":"موقعیت‌ها","Win rate":"نرخ برد","Pumps caught":"پامپ‌های گرفته‌شده","Dumps avoided":"دامپ‌های دورزده‌شده","Capture":"سهم‌برداری","Net PnL":"سود/زیان خالص","Qualifies":"واجد شرایط",
+"yes":"بله","no":"خیر","qualifying":"واجد شرایط","every profile":"همه پروفایل‌ها","CSV ↓":"CSV ↓",
+"Wallets that entered before pumps and exited before dumps. Needs 8 closed positions, 5 judged entries, 3 judged exits, positive PnL and score ≥ 55. Unknown is never counted as a miss.":"کیف پول‌هایی که پیش از پامپ وارد و پیش از دامپ خارج شده‌اند. نیاز به ۸ موقعیت بسته، ۵ ورود قضاوت‌شده، ۳ خروج قضاوت‌شده، سود مثبت و امتیاز ≥ ۵۵. «نامعلوم» هرگز شکست حساب نمی‌شود.",
+"Open picks":"پیک‌های باز","Judged":"قضاوت‌شده","Win rate (target before stop)":"نرخ برد (هدف پیش از استاپ)","Avg result / pick (after 3% cost)":"میانگین نتیجه هر پیک (پس از ۳٪ هزینه)","Learned model":"مدل یادگرفته‌شده",
+"When":"زمان","Entry":"ورود","Target 1":"هدف ۱","Target 2":"هدف ۲","Stop":"استاپ","Status":"وضعیت","Result":"نتیجه","Why":"دلیل","open":"باز","stopped":"استاپ‌خورده","target 1":"هدف ۱","target 2":"هدف ۲","expired":"منقضی","no data":"بدون داده",
+"What the radar learned":"آنچه رادار یاد گرفته","Entries":"ورودی‌ها","Wins":"بردها","Losses":"باخت‌ها","Hit rate (decided)":"نرخ موفقیت (تصمیم‌گرفته‌ها)","Nothing matches yet.":"هنوز موردی مطابقت ندارد.",
+"Every pick and consensus signal the radar produced. Tap a pick to read why it was made and why it reached its target or hit its stop.":"همه پیک‌ها و سیگنال‌های اجماعی رادار. روی یک پیک بزنید تا ببینید چرا انتخاب شد و چرا به هدف رسید یا استاپ خورد.",
+"tap for the full story ▾":"برای داستان کامل بزنید ▾","Why it was picked":"چرا انتخاب شد","What happened":"چه اتفاقی افتاد","After the entry":"بعد از ورود","Strong and weak points at the entry":"نقاط قوت و ضعف هنگام ورود",
+"⭐ pick":"⭐ پیک","📡 signal":"📡 سیگنال","Win":"برد","Loss":"باخت",
+"Tokens the radar picked itself: entry, two targets and a stop. Every pick is checked against real candles afterwards and the radar learns from the result. Statistical, not a promise - not financial advice.":"توکن‌هایی که خود رادار انتخاب کرده: ورود، دو هدف و یک استاپ. هر پیک بعداً با کندل‌های واقعی بررسی می‌شود و رادار از نتیجه یاد می‌گیرد. آماری است، نه وعده و نه توصیه مالی.",
+"No lessons yet - they appear after the first losing pick closes.":"هنوز درسی نیست؛ بعد از بسته‌شدن اولین پیک بازنده ظاهر می‌شود.",
+"Wallets that probably act together. Evidence-based hints (shared funder, direct transfers, repeated co-buying) - never proof of ownership. Linked wallets count as ONE vote in consensus.":"کیف پول‌هایی که احتمالاً با هم عمل می‌کنند. نشانه‌های مبتنی بر شواهد (تأمین‌کننده مشترک، انتقال مستقیم، خرید مشترک مکرر) و هرگز اثبات مالکیت نیست. کیف پول‌های مرتبط در اجماع فقط یک رأی حساب می‌شوند.",
+"Cluster":"خوشه","Confidence":"اطمینان","Evidence":"شواهد","Members":"اعضا",
+"No clusters yet. They are rebuilt every 2 hours from stored wallets and trades.":"هنوز خوشه‌ای نیست. هر ۲ ساعت از کیف پول‌ها و معاملات ذخیره‌شده ساخته می‌شود.",
+"Detected":"شناسایی","Level":"سطح","Voters":"رأی‌دهندگان","Horizon":"افق","Delay":"تأخیر","Cost":"هزینه","Baseline":"مبنای مقایسه","Lift":"بهبود نسبت به مبنا","Mean":"میانگین","Median":"میانه","Worst drop":"بدترین افت","Worst case*":"بدترین حالت*","Evaluated":"ارزیابی‌شده","Max drawdown":"بیشینه افت",
+"Backtest on stored history":"بک‌تست روی تاریخچه ذخیره‌شده","Run backtest":"اجرای بک‌تست","Replays the stored smart-money history without look-ahead and compares signals with a baseline.":"تاریخچه ذخیره‌شده پول هوشمند را بدون نگاه به آینده بازپخش می‌کند و سیگنال‌ها را با مبنا مقایسه می‌کند.",
+"*Worst case counts signals without data as losses (survivorship bound). Returns are net of the stated round-trip cost.":"*بدترین حالت سیگنال‌های بدون داده را باخت می‌شمارد. بازده‌ها پس از کسر هزینه رفت‌وبرگشت است.",
+"A signal is stored when several INDEPENDENT smart wallets (one vote per cluster, weighted by track record) buy the same token. Outcomes fill in as 1h/6h/24h horizons mature.":"وقتی چند کیف پول هوشمند مستقل (یک رأی برای هر خوشه، با وزن سابقه) یک توکن را بخرند سیگنال ذخیره می‌شود. نتیجه‌ها با رسیدن افق‌های ۱ساعته/۶ساعته/۲۴ساعته پر می‌شوند.",
+"No signals stored yet. They appear when the worker sees enough independent smart wallets buying one token.":"هنوز سیگنالی ذخیره نشده. وقتی worker چند کیف پول هوشمند مستقل را در حال خرید یک توکن ببیند ظاهر می‌شود.","No signals yet.":"هنوز سیگنالی نیست.",
+"A wallet's first buy of a token within 24h of its creation, judged only with prices after the entry and horizons that have matured.":"اولین خرید یک کیف پول از توکن در ۲۴ ساعت اول عمر آن؛ فقط با قیمت‌های پس از ورود و افق‌های رسیده قضاوت می‌شود.",
+"Early Entry Score":"امتیاز ورود زودهنگام","Early entries and exits":"ورودها و خروج‌های زودهنگام","Exits":"خروج‌ها","Avg entry":"میانگین ورود","Avg exit":"میانگین خروج","Avg hold":"میانگین نگهداری","First buy":"اولین خرید",
+"Lifecycle changes":"تغییرات چرخه عمر","Latest lifecycle changes":"آخرین تغییرات چرخه عمر","Latest signals":"آخرین سیگنال‌ها","Change":"تغییر","Checked":"بررسی‌شده","stored stage changes":"تغییر مرحله ذخیره‌شده",
+"No stage changes recorded yet. The worker records a change when a token with smart-money activity moves to another stage.":"هنوز تغییر مرحله‌ای ثبت نشده. worker وقتی توکنی با فعالیت پول هوشمند به مرحله دیگری برود تغییر را ثبت می‌کند.",
+"newly launched":"تازه‌منتشرشده","early discovery":"کشف زودهنگام","accumulation":"انباشت","momentum":"مومنتوم","distribution":"توزیع","declining":"نزولی","inactive":"غیرفعال","high risk":"پرخطر","never":"هرگز","pending":"در انتظار",
+"Data providers":"ارائه‌دهندگان داده","Provider":"ارائه‌دهنده","Requests":"درخواست‌ها","Failures":"شکست‌ها","Success (recent)":"موفقیت (اخیر)","Avg latency":"میانگین تأخیر","Failovers":"جایگزینی‌ها","No provider calls recorded yet in this session.":"هنوز در این نشست تماسی با ارائه‌دهندگان ثبت نشده.",
+"System":"سیستم","Schema":"ساختار پایگاه‌داده","up to date":"به‌روز","schema up to date":"ساختار به‌روز","healthy":"سالم","clean":"تمیز","degraded":"افت‌کرده","down":"از کار افتاده",
+"Inspect this contract":"بررسی این قرارداد","Contract address detected.":"آدرس قرارداد شناسایی شد.","It can also be added to your watchlist even if it is not in the lists.":"حتی اگر در فهرست‌ها نباشد می‌توان آن را به دیده‌بان اضافه کرد.","The lists only show tokens the radar already found.":"فهرست‌ها فقط توکن‌هایی را نشان می‌دهند که رادار قبلاً پیدا کرده.",
+"Paste any contract to get: a safety verdict, the holder count, who holds the token and":"هر قرارداد را بچسبانید تا بگیرید: حکم ایمنی، تعداد هولدرها، اینکه چه کسانی توکن را دارند و","how each holder got it":"هر هولدر چگونه آن را گرفته","(bought on the market or received from another wallet), plus a bubble map of linked wallets.":"(خرید از بازار یا دریافت از کیف دیگر)، به‌علاوه نقشه حبابی کیف پول‌های مرتبط.",
+"Checking security and reading holders… (5–10 s)":"در حال بررسی امنیت و خواندن هولدرها… (۵ تا ۱۰ ثانیه)","Reading security, holders and smart-money data…":"در حال خواندن امنیت، هولدرها و داده‌های پول هوشمند…","Click a bubble to see who the wallet is, how it got the token and who funded it.":"روی یک حباب بزنید تا ببینید کیف پول کیست، چگونه توکن را گرفته و چه کسی آن را تأمین مالی کرده.",
+"Bubble map":"نقشه حبابی","Top 10 hold":"سهم ۱۰ هولدر برتر","Top-10 hold":"سهم ۱۰ هولدر برتر","Holders":"هولدرها","Bundlers":"باندلرها","Rug ratio":"نسبت راگ‌پول","Supply":"عرضه","% supply":"٪ عرضه","Balance":"موجودی","How it got it":"چگونه گرفت","How it got the token":"چگونه توکن را گرفت","Funded by":"تأمین‌شده توسط","Linked cluster":"خوشه مرتبط",
+"Based on the top 100 holders. Large transferred shares often mean insiders or one owner spreading tokens across wallets.":"بر اساس ۱۰۰ هولدر برتر. سهم بزرگ انتقالی اغلب یعنی افراد داخلی یا یک مالک که توکن را بین کیف‌ها پخش کرده.",
+"GMGN returned no holder list for this token, so the bubble map is unavailable.":"GMGN برای این توکن فهرست هولدر نداد، پس نقشه حبابی در دسترس نیست.","No red flags raised by the checks.":"بررسی‌ها هیچ علامت خطری نشان ندادند.","No risk flags raised":"هیچ علامت ریسکی ثبت نشد",
+"🛡 Risk checks, consensus and lifecycle":"🛡 بررسی ریسک، اجماع و چرخه عمر","🧠 Smart-money timeline":"🧠 خط زمانی پول هوشمند","🧾 Real buys and sells (smart money)":"🧾 خرید و فروش واقعی (پول هوشمند)","📈 Chart":"📈 نمودار","🔍 Check":"🔍 بررسی","📥 Received, not bought:":"📥 دریافت‌شده، نه خریداری‌شده:",
+"No real trades above the minimum size.":"هیچ معامله واقعی بالاتر از حداقل اندازه نیست.","No trades yet.":"هنوز معامله‌ای نیست.","Not enough candles yet for this timeframe.":"برای این بازه هنوز کندل کافی نیست.","Not enough realised sells for a curve yet.":"هنوز فروش تحقق‌یافته کافی برای رسم منحنی نیست.",
+"Smart buyers / sellers":"خریداران / فروشندگان هوشمند","Smart exits":"خروج‌های هوشمند","KOLs":"KOLها","Net flow":"جریان خالص","Net inflow":"ورودی خالص","Net pressure":"فشار خالص","Last used":"آخرین استفاده","Why it is hot":"چرا داغ است",
+"← All wallets":"← همه کیف پول‌ها","☆ Add to watchlist":"☆ افزودن به دیده‌بان","☆ Track this wallet":"☆ دنبال‌کردن این کیف پول","Open wallet on GMGN↗":"باز کردن کیف پول در GMGN↗","Track: sync full history":"دنبال‌کردن: همگام‌سازی تاریخچه کامل","Tracked":"دنبال‌شده","not tracked: only the latest provider numbers and feed trades are updated":"دنبال‌نشده: فقط آخرین اعداد ارائه‌دهنده و معاملات فید به‌روز می‌شوند",
+"All known wallets (provider-reported PnL)":"همه کیف پول‌های شناخته‌شده (سود/زیان گزارش‌شده توسط ارائه‌دهنده)","Provider-reported PnL (GMGN). Open a wallet for the computed performance. Track a wallet to sync its full trade history.":"سود/زیان گزارش‌شده توسط GMGN. برای عملکرد محاسبه‌شده یک کیف پول را باز کنید. برای همگام‌سازی کل تاریخچه معاملات آن را دنبال کنید.",
+"Total profit (all)":"کل سود (همه)","Total profit":"کل سود","Last login":"آخرین ورود","wallet address or name":"آدرس یا نام کیف پول","Performance by window":"عملکرد به تفکیک بازه","Computed from stored trades":"محاسبه‌شده از معاملات ذخیره‌شده","Provider numbers":"اعداد ارائه‌دهنده","Provider-reported (GMGN)":"گزارش‌شده توسط ارائه‌دهنده (GMGN)",
+"Realized":"تحقق‌یافته","Realized 30d":"تحقق‌یافته ۳۰ روز","Unrealized":"تحقق‌نیافته","Unrealized (open positions)":"تحقق‌نیافته (موقعیت‌های باز)","Realized PnL (all, computed)":"سود/زیان تحقق‌یافته (همه، محاسبه‌شده)","ROI 30d":"ROI ۳۰ روز","Reliability":"قابلیت اطمینان","Token win rate":"نرخ برد توکن","Gross profit":"سود ناخالص","Gross loss":"زیان ناخالص",
+"Best wallets by computed performance (30d)":"بهترین کیف پول‌ها بر اساس عملکرد محاسبه‌شده (۳۰ روز)","Recent change (30d vs prior 30d)":"تغییر اخیر (۳۰ روز در برابر ۳۰ روز قبل)","Cumulative realized PnL":"سود/زیان تحقق‌یافته تجمعی","Trade history":"تاریخچه معاملات","Open positions (provider)":"موقعیت‌های باز (ارائه‌دهنده)","Closed tokens":"توکن‌های بسته‌شده","Behaviour":"رفتار","Style":"سبک","Token activity (computed)":"فعالیت توکن (محاسبه‌شده)","Best token":"بهترین توکن","Worst token":"بدترین توکن","Buys / sells (all)":"خرید / فروش (همه)","Bought / sold":"خریداری / فروخته‌شده","Buy/sell":"خرید/فروش","Accumulating / distributing (7d)":"انباشت / توزیع (۷ روز)",
+"Compare":"مقایسه","Paste up to six tokens as":"تا شش توکن را به شکل چسبانده","chain:address":"شبکه:آدرس","live (GMGN, slower)":"زنده (GMGN، کندتر)","live token data":"داده زنده توکن","needs live":"نیاز به داده زنده","Suggest":"پیشنهاد","Suggest discovery filters":"پیشنهاد فیلترهای کشف",
+"AI assistant":"دستیار هوش مصنوعی","Ask":"بپرس","Answers use ONLY FOMO's own data (stored and, if ticked, live). Numbers the model invents are detected and flagged.":"پاسخ‌ها فقط از داده‌های خود FOMO می‌آیند (ذخیره‌شده و در صورت انتخاب، زنده). اعدادی که مدل از خودش بسازد شناسایی و علامت‌گذاری می‌شود.",": set ANTHROPIC_API_KEY in .env to enable it.":": برای فعال‌سازی، ANTHROPIC_API_KEY را در .env بگذارید.",". Stored data is used unless \"live\" is ticked.":". مگر اینکه «زنده» انتخاب شود از داده ذخیره‌شده استفاده می‌شود.",
+"Discovery presets":"پیش‌تنظیم‌های کشف","Hot tokens with real liquidity and no risk flags":"توکن‌های داغ با نقدینگی واقعی و بدون علامت ریسک","Very young tokens with at least one smart buyer":"توکن‌های بسیار جوان با دست‌کم یک خریدار هوشمند","Young tokens that several smart wallets already bought":"توکن‌های جوانی که چند کیف هوشمند قبلاً خریده‌اند","Tokens whose stored lifecycle says accumulation":"توکن‌هایی که چرخه عمرشان انباشت را نشان می‌دهد","KOL only, no smart wallets":"فقط KOL، بدون کیف هوشمند",
+"Validated filters (use with GET /api/v1/tokens):":"فیلترهای معتبر (با GET /api/v1/tokens استفاده کنید):","Saved filters":"فیلترهای ذخیره‌شده","No saved filters.":"فیلتر ذخیره‌شده‌ای نیست.","Favourite tokens":"توکن‌های مورد علاقه","Filter saved":"فیلتر ذخیره شد","Parameters":"پارامترها","Parameters must be JSON":"پارامترها باید JSON باشند",
+"Usage and limits":"مصرف و محدودیت‌ها","Account":"حساب","Accounts":"حساب‌ها","Signed in as":"واردشده به‌عنوان","Signed in as the local owner (no account): no limits apply.":"با دسترسی مالک محلی (بدون حساب) وارد شده‌اید: محدودیتی اعمال نمی‌شود.","Using the local owner access (loopback).":"استفاده از دسترسی مالک محلی (loopback).","Log in":"ورود","Log out":"خروج","Username":"نام کاربری","Password":"رمز عبور","Create account":"ساخت حساب","My API keys":"کلیدهای API من","Create key":"ساخت کلید","Key created":"کلید ساخته شد","Key revoked":"کلید لغو شد","Copy it now, it is shown once:":"همین حالا کپی کنید؛ فقط یک بار نشان داده می‌شود:","Use one with":"یکی را با این استفاده کنید","Bearer":"Bearer","Revoke":"لغو","Expires":"انقضا","Role":"نقش","Roles":"نقش‌ها","User":"کاربر","Users":"کاربران","Reset password":"بازنشانی رمز","Password reset":"رمز بازنشانی شد","New username":"نام کاربری جدید","Audit log (latest 15)":"گزارش ممیزی (۱۵ مورد آخر)","Access revoked":"دسترسی لغو شد",
+"Bots":"ربات‌ها","Add a Telegram bot":"افزودن ربات تلگرام","Bot token from @BotFather":"توکن ربات از @BotFather","The token is sent only to this local app, verified with Telegram, stored encrypted and never shown again. It never goes to GitHub.":"توکن فقط به همین برنامه محلی فرستاده می‌شود، با تلگرام تأیید می‌شود، رمزنگاری‌شده ذخیره می‌شود و دیگر نشان داده نمی‌شود. هرگز به GitHub نمی‌رود.","No extra bots yet. The main bot from .env keeps working as before.":"هنوز ربات اضافه‌ای نیست. ربات اصلی از .env مثل قبل کار می‌کند.",
+"Bot users":"کاربران ربات","Whitelist":"فهرست مجاز","Nobody is allowed yet. An empty whitelist means nobody can use this bot.":"هنوز کسی مجاز نیست. فهرست خالی یعنی هیچ‌کس نمی‌تواند از این ربات استفاده کند.","Alert rules":"قوانین هشدار","Add rule":"افزودن قانون","No rules. A rule only delivers events created after it.":"قانونی نیست. هر قانون فقط رویدادهای بعد از ساخت خودش را می‌فرستد.","Alert settings":"تنظیمات هشدار","Save settings":"ذخیره تنظیمات","pause alerts":"توقف هشدارها","An alert whose liquidity / score / risk is unknown never passes a threshold you set.":"هشداری که نقدینگی / امتیاز / ریسکش نامعلوم باشد هرگز از آستانه‌ای که تعیین کرده‌اید عبور نمی‌کند.","Delivery history":"تاریخچه ارسال","No alerts delivered yet.":"هنوز هشداری ارسال نشده.","No alerts yet.":"هنوز هشداری نیست.","Queued for retry":"در صف تلاش مجدد","Retry":"تلاش مجدد","sent":"ارسال‌شده","Kind":"نوع","Severity":"شدت","Side":"سمت","Source":"منبع","Sources":"منابع","Tries":"تلاش‌ها","Fee":"کارمزد","Amount":"مقدار","Value":"مقدار","Name":"نام","Notes":"یادداشت‌ها","Note":"یادداشت","Type":"نوع","State":"حالت","Used":"استفاده‌شده","Limit":"حد","Since":"از","For":"برای","From":"از","Links":"پیوندها","Data":"داده","Data notes":"یادداشت‌های داده","Alert":"هشدار","Who":"چه کسی","What":"چه چیزی","Add":"افزودن","＋ Add":"＋ افزودن","Remove":"حذف","Removed":"حذف شد","Delete":"حذف","Disable":"غیرفعال‌سازی","Allow":"مجاز","Save":"ذخیره","Copied":"کپی شد","Error":"خطا","Registered":"ثبت‌شده","Bot deleted":"ربات حذف شد","Rule created":"قانون ساخته شد","Rule deleted":"قانون حذف شد",
+"Add any token to the watchlist by contract address…":"افزودن هر توکن به دیده‌بان با آدرس قرارداد…","Pin tokens with ☆ in Hot Tokens, or paste a contract above.":"توکن‌ها را با ☆ در توکن‌های داغ سنجاق کنید یا بالا یک قرارداد بچسبانید.","Paste any token contract (Solana / BSC / Base / Robinhood …)":"هر قرارداد توکن را بچسبانید (سولانا / BSC / Base / رابین‌هود …)","Dex↗":"Dex↗","GMGN↗":"GMGN↗","DexScreener↗":"DexScreener↗",
+"No smart-money buys in this window yet.":"در این بازه هنوز خرید پول هوشمندی نیست.","No wallet activity yet.":"هنوز فعالیت کیف پولی نیست.","Unusual activity":"فعالیت غیرعادی","— a red candle then a green one of at least 10% on 5m / 15m / 1h / 4h, checked for every watchlist token":"— یک کندل قرمز و سپس یک کندل سبز دست‌کم ۱۰٪ در ۵م / ۱۵م / ۱س / ۴س، برای هر توکن دیده‌بان بررسی می‌شود","📡 Dump-then-pump signals":"📡 سیگنال‌های دامپ-سپس-پامپ",
+"Ask the owner":"از مالک بپرسید","strong":"قوی","weak":"ضعیف","medium":"متوسط","moderate":"متوسط","very strong":"بسیار قوی","low":"کم","high":"زیاد","safe":"ایمن","blocked by the safety gate":"مسدود توسط دروازه ایمنی","insufficient data":"داده ناکافی","too small":"بسیار کوچک","wash-trader wallets":"کیف‌های ترید ساختگی","empty rows":"ردیف‌های خالی","real trades:":"معاملات واقعی:",
+"smart money exiting":"خروج پول هوشمند","single small buy":"یک خرید کوچک","paid promotion":"تبلیغ پولی","no strong trend, accumulation, distribution or decline signal":"نشانه قوی از روند، انباشت، توزیع یا افت نیست","pool / LP":"استخر / LP","same token sender":"فرستنده یکسان توکن","same funder ·":"تأمین‌کننده یکسان ·","new wallet":"کیف پول جدید","of the supply sits in":"از عرضه در این‌ها قرار دارد","may not reach the first trade":"ممکن است به اولین معامله نرسد","all priced":"همه قیمت‌دار",
+"English":"English","Persian":"فارسی","Launchpad":"لانچ‌پد","Confidence ":"اطمینان","Checks":"بررسی‌ها","Open":"باز","Hot ":"داغ","Latest":"آخرین","Peak":"اوج","Smart ":"هوشمند","Radar":"رادار","Consensus":"اجماع","Sort":"مرتب‌سازی"
+};
+/* sentences the backend writes (pick reasons, post-mortems, signal reasons): matched by pattern, numbers are kept */
+const FA_RX=[
+ [/min score (\d+) · t1 \+(\d+)% · stop −(\d+)%/,"حداقل امتیاز $1 · هدف۱ +$2٪ · استاپ −$3٪"],
+ [/smart money is net selling \((\d+) sellers vs (\d+) buyers, (\d+) exits\)/,"پول هوشمند فروشنده خالص است ($1 فروشنده در برابر $2 خریدار، $3 خروج)"],
+ [/price is (\d+)% below its peak/,"قیمت $1٪ زیر اوج است"],[/price within (\d+)% of its peak/,"قیمت در $1٪ اوج است"],
+ [/token is only (\d+) minutes? old/,"توکن فقط $1 دقیقه عمر دارد"],[/token is only (\d+) hours? old/,"توکن فقط $1 ساعت عمر دارد"],
+ [/(\d+) chat\(s\)/,"$1 چت"],[/(\d+) smart wallets net buying \((\$[\d,.]+)\)/,"$1 کیف هوشمند خریدار خالص ($2)"],
+ [/(\d+) days/,"$1 روز"],[/(\d+) evaluated/,"$1 ارزیابی‌شده"],[/score ≥ (\d+)/,"امتیاز ≥ $1"],[/co buying ×(\d+)/,"خرید مشترک ×$1"],[/direct transfer ×(\d+)/,"انتقال مستقیم ×$1"],
+ [/latest buy ([\d.]+)\s?h ago/,"آخرین خرید $1 ساعت پیش"],[/buys spread over ([\d.]+)h/,"خریدها در $1 ساعت پخش شده‌اند"],
+ [/(\d+) independent smart-money wallets bought \(consensus ([a-z_ ]+), score ([\d.]+)\)/,"$1 کیف پول مستقل پول هوشمند خریده‌اند (اجماع $2، امتیاز $3)"],
+ [/(\d+) wallet\(s\) from the good-trader database are in it/,"$1 کیف پول از دیتابیس تریدرهای خوب در آن هست"],
+ [/smart money net ([+\-$\d,.KMB]+) \(bought ([$\d,.KMB]+)\)/,"خالص پول هوشمند $1 (خرید $2)"],
+ [/liquidity (\$[\d,.KMB]+)/,"نقدینگی $1"],
+ [/1h change ([+\-\d]+)% - still early/,"تغییر ۱ ساعته $1٪ - هنوز زود است"],[/1h change ([+\-\d]+)% - already moving/,"تغییر ۱ ساعته $1٪ - قبلاً حرکت کرده"],
+ [/^risk score ([\d.]+)/,"امتیاز ریسک $1"],[/^no data for: (.+)$/,"داده‌ای برای این‌ها نیست: $1"],
+ [/The stop \((-?\d+)%\) was hit after (.+)\./,"استاپ ($1٪) بعد از $2 فعال شد."],
+ [/Target (\d) \(\+(\d+)%\) was reached after (.+)\./,"هدف $1 (+$2٪) بعد از $3 دیده شد."],
+ [/The best it ever did was \+(\d+)%: the idea never worked, the price went almost straight down\./,"بهترین عملکردش +$1٪ بود: ایده هرگز کار نکرد و قیمت تقریباً مستقیم پایین رفت."],
+ [/It first rose to \+(\d+)% and then reversed - it worked for a while, so the target may have been too far\./,"ابتدا تا +$1٪ بالا رفت و بعد برگشت - مدتی کار کرد، پس شاید هدف خیلی دور بود."],
+ [/It failed fast \(under two hours\), which usually means the entry came into selling, not before buying\./,"سریع شکست خورد (کمتر از دو ساعت)؛ معمولاً یعنی ورود در میانه فروش بوده، نه پیش از خرید."],
+ [/On the way it dipped to (-?\d+)% \(the stop was (-?\d+)%\), so the stop was not far away\./,"در مسیر تا $1٪ افت کرد (استاپ $2٪ بود)، پس استاپ دور نبود."],
+ [/It never dropped more than (\d+)% below the entry before getting there: a clean move\./,"پیش از رسیدن به هدف هرگز بیش از $1٪ زیر ورود نرفت: حرکتی تمیز."],
+ [/The highest price seen was \+(\d+)%, above the target: a trader who took profit at the target left some on the table\./,"بالاترین قیمت +$1٪ بود، بالاتر از هدف: کسی که در هدف سود گرفته مقداری را جا گذاشته."],
+ [/Neither target nor stop was reached in the time window\./,"در بازه زمانی نه به هدف رسید نه به استاپ."],
+ [/At the end the price was ([+\-]\d+)% from the entry \(peak ([+\-]\d+)%, low ([+\-]\d+)%\)\./,"در پایان قیمت $1٪ نسبت به ورود بود (اوج $2٪، کف $3٪)."],
+ [/After the entry smart money SOLD (\$[\d,]+) \((\d+) wallets?\) and bought only (\$[\d,]+): selling pressure from tracked wallets\./,"بعد از ورود پول هوشمند $1 فروخت ($2 کیف پول) و فقط $3 خرید: فشار فروش از کیف‌های تحت نظر."],
+ [/After the entry smart money kept buying \((\$[\d,]+) bought, (\$[\d,]+) sold\)\./,"بعد از ورود پول هوشمند به خرید ادامه داد ($1 خرید، $2 فروش)."],
+ [/No smart-money trade of this token was stored after the entry\./,"بعد از ورود هیچ معامله پول هوشمندی از این توکن ذخیره نشده."],
+ [/Liquidity fell from (\$[\d,]+) to (\$[\d,]+) \((-?\d+)%\) - the pool was shrinking\./,"نقدینگی از $1 به $2 ($3٪) افت کرد - استخر کوچک می‌شد."],
+ [/Liquidity stayed healthy \((\$[\d,]+) at entry, lowest (\$[\d,]+), now (\$[\d,]+)\)\./,"نقدینگی سالم ماند ($1 هنگام ورود، کمترین $2، اکنون $3)."],
+ [/Holders went from ([\d,]+) to ([\d,]+) \(([+\-]\d+)%\)\./,"هولدرها از $1 به $2 رسیدند ($3٪)."],
+ [/Strong at entry: (.+)\./,"قوی هنگام ورود: $1."],[/Weak at entry: (.+)\./,"ضعیف هنگام ورود: $1."],
+ [/Nothing was strong at entry: the pick rested on average evidence\./,"هیچ‌چیز هنگام ورود قوی نبود: پیک روی شواهد متوسط بنا شده بود."],[/No evidence was weak at entry\./,"هیچ شاهدی هنگام ورود ضعیف نبود."],
+ [/No good-trader-database wallet was in it\./,"هیچ کیف پولی از دیتابیس تریدرهای خوب در آن نبود."],
+ [/The price had already risen (\d+)% in the last hour when it was picked\./,"هنگام انتخاب، قیمت در ۱ ساعت گذشته $1٪ رشد کرده بود."],
+ [/thin liquidity; no good-trader wallets were involved/,"نقدینگی کم؛ هیچ کیف پول تریدر خوبی درگیر نبود"],[/^thin liquidity$/,"نقدینگی کم"],[/no good-trader wallets were involved/,"هیچ کیف پول تریدر خوبی درگیر نبود"],
+ [/entered after a big one-hour run-up/,"ورود بعد از رشد بزرگ یک‌ساعته"],[/stopped within two hours \(fast failure\)/,"ظرف دو ساعت استاپ خورد (شکست سریع)"],[/elevated risk score/,"امتیاز ریسک بالا"],[/only the minimum four independent buyers/,"فقط حداقل چهار خریدار مستقل"],
+ [/it did rise 12%\+ first: the target may be too far/,"ابتدا ۱۲٪+ بالا رفت: شاید هدف خیلی دور است"],[/no stored factor stands out/,"هیچ عامل ذخیره‌شده‌ای برجسته نیست"],
+ [/(\d+) independent net-buying voter\(s\), weighted ([\d.]+)/,"$1 رأی‌دهنده مستقل خریدار خالص، با وزن $2"],[/(\d+)% of weighted votes are buyers/,"$1٪ از رأی‌های وزنی خریدارند"],[/net buying pressure (\d+)% of volume/,"فشار خرید خالص $1٪ از حجم"],
+ [/not evaluated yet/,"هنوز ارزیابی نشده"],[/best evaluated horizon:/,"بهترین افق ارزیابی‌شده:"],[/(\d+) buyers/,"$1 خریدار"],[/^peak (-?\d+)% \/ low (-?\d+)%/,"اوج $1٪ / کف $2٪"],[/score (\d+)$/,"امتیاز $1"],
+ [/stop hit/,"استاپ خورد"],[/target 1 reached/,"به هدف ۱ رسید"],[/target 2 reached/,"به هدف ۲ رسید"],[/time window ended/,"بازه زمانی تمام شد"],[/no price data/,"بدون داده قیمت"],
+ [/entry ([\d.e\-]+) · target 1 ([\d.e\-]+) \(\+(\d+)%\) · target 2 ([\d.e\-]+) \(\+(\d+)%\) · stop ([\d.e\-]+) \((-?\d+)%\) · highest ([\-\d.]+%|—) · lowest ([\-\d.]+%|—)/,"ورود $1 · هدف ۱ $2 (+$3٪) · هدف ۲ $4 (+$5٪) · استاپ $6 ($7٪) · اوج $8 · کف $9"],
+ [/([\d.]+)\s?s ago/,"$1 ثانیه پیش"],[/([\d.]+)\s?m ago/,"$1 دقیقه پیش"],[/([\d.]+)\s?h ago/,"$1 ساعت پیش"],[/([\d.]+)\s?d ago/,"$1 روز پیش"],
+ [/(\d+) of (\d+)/,"$1 از $2"],[/\bscore (\d+)\b/,"امتیاز $1"]
+];
+const FA_KEYS=Object.keys(FA).filter(k=>k.length>=5).sort((a,b)=>b.length-a.length);
+const _orig=new WeakMap();
+let LANG=(()=>{try{const s=localStorage.getItem("fomo_lang");if(s)return s}catch(e){}
+ try{const u=(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.initDataUnsafe&&window.Telegram.WebApp.initDataUnsafe.user)||{};if(u.language_code)return u.language_code.startsWith("fa")?"fa":"en"}catch(e){}
+ return (navigator.language||"en").toLowerCase().startsWith("fa")?"fa":"en"})();
+function trFa(text){
+ const lead=text.match(/^\s*/)[0],tail=text.match(/\s*$/)[0],core=text.trim();
+ if(!core)return text;
+ if(FA[core]!==undefined)return lead+FA[core]+tail;
+ let out=core,changed=false;
+ for(const [rx,rep] of FA_RX){const n=out.replace(rx,rep);if(n!==out){out=n;changed=true}}
+ for(const k of FA_KEYS){if(out.includes(k)){out=out.split(k).join(FA[k]);changed=true}}
+ return changed?lead+out+tail:text}
+function translateNode(root){
+ if(LANG!=="fa")return;
+ const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const p=n.parentElement;return !p||["SCRIPT","STYLE","CODE","TEXTAREA","PRE"].includes(p.tagName)||p.closest("code,.nofa")?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
+ const nodes=[];let n;while(n=w.nextNode())nodes.push(n);
+ for(const t of nodes){const cur=t.textContent;if(!/[A-Za-z]{2}/.test(cur))continue;const o=_orig.has(t)&&_orig.get(t).fa===cur?_orig.get(t).en:cur;const fa=trFa(o);if(fa!==cur){_orig.set(t,{en:o,fa});t.textContent=fa}}
+ root.querySelectorAll&&root.querySelectorAll("[placeholder],[title]").forEach(e=>{["placeholder","title"].forEach(a=>{const v=e.getAttribute(a);if(!v)return;const k="data-en-"+a;if(!e.hasAttribute(k))e.setAttribute(k,v);const f=trFa(e.getAttribute(k));if(f!==v)e.setAttribute(a,f)})})}
+function untranslateStatic(){document.querySelectorAll("[data-en-placeholder],[data-en-title]").forEach(e=>{["placeholder","title"].forEach(a=>{const k="data-en-"+a;if(e.hasAttribute(k)){e.setAttribute(a,e.getAttribute(k));e.removeAttribute(k)}})});
+ const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){const o=_orig.get(n);if(o&&o.fa===n.textContent)n.textContent=o.en}}
+function applyLang(rerender){
+ document.documentElement.lang=LANG;document.documentElement.dir=LANG==="fa"?"rtl":"ltr";
+ const b=document.getElementById("lang");if(b)b.textContent=LANG==="fa"?"EN":"فا";
+ if(LANG==="fa")translateNode(document.body);else untranslateStatic();
+ if(rerender&&typeof render==="function")render(true)}
+function setLang(l){LANG=l;try{localStorage.setItem("fomo_lang",l)}catch(e){}applyLang(true)}
+let _fix=false;
+new MutationObserver(ms=>{if(LANG!=="fa"||_fix)return;_fix=true;try{for(const m of ms){m.addedNodes.forEach(nd=>{if(nd.nodeType===1)translateNode(nd);else if(nd.nodeType===3&&nd.parentElement)translateNode(nd.parentElement)});if(m.type==="characterData"&&m.target.parentElement)translateNode(m.target.parentElement)}}finally{_fix=false}}).observe(document.body,{childList:true,subtree:true,characterData:true});
+document.addEventListener("click",e=>{if(e.target.closest("#lang"))setLang(LANG==="fa"?"en":"fa")});
+
 /* ---------- mobile mode ---------- */
 const BNAV=[["hot","🔥","Hot"],["smart","🧠","Smart"],["picks","⭐","Picks"],["traders","🏆","Traders"]];
 const TITLE_HDR=/^(token|wallet|name|cluster|signal|pick)$/i, LEAD_HDR=/^(when|time|detected|at)$/i, WIDE_HDR=/^(why|evidence|members|reason|reasons|note|flags|tags)$/i;
@@ -907,7 +1079,7 @@ function mobilize(){
   const ti=heads.findIndex(h=>TITLE_HDR.test(h));
   t.querySelectorAll("tbody tr").forEach(tr=>{
    [...tr.children].forEach((td,i)=>{
-    const h=heads[i]||"";td.dataset.label=h;
+    const h=heads[i]||"";td.dataset.label=(typeof LANG!=="undefined"&&LANG==="fa")?trFa(h):h;
     if(h==="#"){td.style.display="none";return}
     if(i===(ti>=0?ti:0))td.classList.add("ttl");
     else if(LEAD_HDR.test(h))td.classList.add("lead");
@@ -1026,7 +1198,7 @@ document.addEventListener("click",async e=>{
 function openDrawer(src,i){
  const r=(src==="hot"?state._hotRows:state._smRows)[i];if(!r)return;
  const sm=r.smart_money||(src==="sm"?r:null);
- $("#drawer").innerHTML=`<button class="btn" id="drawerClose" style="float:right">✕</button>
+ $("#drawer").innerHTML=`<button class="btn" id="drawerClose" style="float:inline-end">✕</button>
  <h2>${esc(r.symbol||short(r.address))} <span class="chain">${esc(r.chain)}</span></h2>
  ${src==="hot"?`<span class="heat ${heatCls(r.heat)}">heat ${r.heat.toFixed(1)}</span>`:`<span class="heat lv-${r.level}">${esc(r.level.replace("_"," "))}</span>`}
  <p><code>${esc(r.address)}</code> <button class="btn" data-copy="${esc(r.address)}">copy</button></p>
@@ -1063,6 +1235,7 @@ async function tgBoot(){
  }catch(e){document.querySelector("main").innerHTML=`<div class="empty down">${esc(e.message||e)}<br><span class="m">Ask the owner to add you to the access list, then reopen the app from the bot.</span></div>`;return "fail"}
 }
 tgBoot().then(r=>{if(r!=="fail")load()});
+applyLang(false);
 </script>
 </body>
 </html>

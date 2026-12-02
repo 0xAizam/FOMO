@@ -249,12 +249,14 @@ async def _announce(notifier: Any, picks: list[Pick], kind: str) -> None:
     if notifier is None:
         return
     from app.telegram.formatter import format_pick_message, format_pick_result
+    from app.telegram.formatter_fa import format_pick_message_fa, format_pick_result_fa
 
     for p in picks:
         try:
             d = pick_dict(p, full=True)
             text = format_pick_message(d, d["features"]) if kind == "new" else format_pick_result(d)
-            await notifier.send(text, html=True, token=(p.chain, p.token_address))
+            fa = format_pick_message_fa(d, d["features"]) if kind == "new" else format_pick_result_fa(d)
+            await notifier.send(text, html=True, token=(p.chain, p.token_address), fa=fa)
         except Exception:
             LOGGER.exception("could not announce pick %s", p.id)
 
