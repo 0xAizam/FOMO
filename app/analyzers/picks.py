@@ -12,26 +12,34 @@ Result of a pick (decided from candles that opened after the entry, a candle tha
 
 from __future__ import annotations
 
+import math
 import statistics
 from typing import Any
 
 HORIZON_HOURS = 48
 COST = 0.03                                  # round-trip cost assumed when judging an expired pick
 DEFAULT_MODEL: dict[str, Any] = {
-    "version": 0, "min_score": 60.0, "target1": 0.25, "target2": 0.60, "stop": 0.18, "weights": {}, "closed": 0, "lessons": {},
+    "version": 0, "min_score": 50.0, "target1": 0.25, "target2": 0.60, "stop": 0.18, "weights": {}, "closed": 0, "lessons": {},
 }
 # Base weight of every kind of evidence (points). A learned multiplier (0.5-1.5) scales each one.
+# Calibrated on a replay of ~800 stored consensus signals (5 days): hit rate (target before stop) was 24% with 2 independent buyers, 34% with 3 and
+# about 50% with 4 or more; buys under $2k were noise (26% vs 42-47%); the consensus score itself and the buy/sell ratio did NOT separate winners.
+# So breadth (number of independent buyers) and real money carry the weight, the score and net-ratio only a little.
 BASE = {
-    "consensus": 22,        # independent smart-money wallets agree (score of the consensus engine)
+    "breadth": 24,          # how many INDEPENDENT smart-money wallets bought (the best predictor in the replay)
+    "volume": 10,           # how much real money smart money put in (dust buys are noise)
+    "consensus": 8,         # score of the consensus engine (weak predictor on its own)
     "good_traders": 18,     # wallets from the good-trader database (enter before pumps, exit before dumps) are buying
-    "net_buying": 10,       # smart money bought more than it sold
+    "net_buying": 4,        # smart money bought more than it sold (did not separate winners in the replay)
     "liquidity": 10,        # enough liquidity to enter and exit
     "risk": 12,             # low risk score / clean security flags
     "holders": 8,           # healthy holder structure (distribution, few snipers/bundlers)
     "history": 8,           # liquidity stable and holders growing in our own snapshots
     "momentum": 12,         # not already vertical: the move is early
 }
-HARD_MIN_LIQUIDITY = 20_000.0
+HARD_MIN_LIQUIDITY = 30_000.0
+MIN_INDEPENDENT = 4                           # replay: 24% hit rate with 2 buyers, ~50% with 4+
+MIN_SMART_BUY_USD = 2_000.0                   # replay: 26% hit rate under $2k of smart-money buying, 42-47% above
 MAX_ONE_HOUR_CHANGE = 150.0                  # % - after this the move is already over for a latecomer
 
 
@@ -56,8 +64,10 @@ def gate(f: dict[str, Any]) -> list[str]:
         out.append("smart money is net selling")
     if (f.get("change_1h") or 0) > MAX_ONE_HOUR_CHANGE:
         out.append("already up too much in the last hour")
-    if (f.get("independent_buyers") or 0) < 2:
-        out.append("fewer than 2 independent smart-money buyers")
+    if (f.get("independent_buyers") or 0) < MIN_INDEPENDENT:
+        out.append(f"fewer than {MIN_INDEPENDENT} independent smart-money buyers")
+    if (f.get("buy_usd") or 0) < MIN_SMART_BUY_USD:
+        out.append(f"smart money bought less than ${MIN_SMART_BUY_USD:,.0f} in total")
     return out
 
 
@@ -68,6 +78,10 @@ def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
 def factor_values(f: dict[str, Any]) -> dict[str, float | None]:
     """0..1 strength of each kind of evidence; ``None`` = unknown (contributes nothing and is listed as missing)."""
     v: dict[str, float | None] = {}
+    n_ind = f.get("independent_buyers")
+    v["breadth"] = None if n_ind is None else _clamp((n_ind - 2) / 6)
+    buy_total = f.get("buy_usd")
+    v["volume"] = None if buy_total is None else _clamp(math.log10(max(buy_total, 1) / MIN_SMART_BUY_USD) / 1.3)
     v["consensus"] = _clamp((f.get("consensus_score") or 0) / 80) if f.get("consensus_score") is not None else None
     n = f.get("good_trader_buyers")
     v["good_traders"] = None if n is None else _clamp(n / 3)
@@ -185,8 +199,8 @@ def lesson(f: dict[str, Any], outcome: dict[str, Any], entry: float, hours_to_hi
         reasons.append("thin liquidity")
     if (f.get("good_trader_buyers") or 0) == 0:
         reasons.append("no good-trader wallets were involved")
-    if (f.get("independent_buyers") or 0) <= 2:
-        reasons.append("only two independent buyers")
+    if (f.get("independent_buyers") or 0) <= 4:
+        reasons.append("only the minimum four independent buyers")
     if f.get("risk_score") is not None and f["risk_score"] >= 40:
         reasons.append("elevated risk score")
     if outcome.get("max_price") and outcome["max_price"] / entry - 1 >= 0.12:
@@ -200,7 +214,7 @@ def learn(closed: list[dict[str, Any]], model: dict[str, Any]) -> dict[str, Any]
     * a factor's multiplier moves toward how much better picks with a strong reading of it did than the rest (needs >= 10 of each side,
       smoothed toward the overall win rate, limited to 0.5-1.5);
     * target 1 = the 40th percentile of the best gain picks reached, stop = the 75th percentile of the dip picks that later hit target (needs >= 15);
-    * min_score rises by 5 (max 80) when picks scoring 60-70 win less than a third of the time (needs >= 10 of them), and falls back otherwise."""
+    * min_score rises by 5 (max 80) when picks scoring within 10 points above it win less than a third of the time (needs >= 10 of them), and falls back otherwise."""
     model = {**DEFAULT_MODEL, **model}
     judged = [c for c in closed if c.get("win") is not None]
     out = {**model, "closed": len(judged), "version": int(model.get("version", 0)) + 1}
@@ -226,10 +240,11 @@ def learn(closed: list[dict[str, Any]], model: dict[str, Any]) -> dict[str, Any]
         dips = sorted(c["max_loss"] for c in judged if c["win"] and c.get("max_loss") is not None)
         if len(dips) >= 8:
             out["stop"] = round(_clamp(dips[int(len(dips) * 0.75)] + 0.03, 0.10, 0.30), 3)
-    mid = [c for c in judged if 60 <= c.get("score", 0) < 70]
+    floor = float(model["min_score"])
+    mid = [c for c in judged if floor <= c.get("score", 0) < floor + 10]
     if len(mid) >= 10:
         wr = sum(c["win"] for c in mid) / len(mid)
-        out["min_score"] = min(80.0, float(model["min_score"]) + 5) if wr < 1 / 3 else max(55.0, float(model["min_score"]) - 5) if wr > 0.55 else float(model["min_score"])
+        out["min_score"] = min(80.0, float(model["min_score"]) + 5) if wr < 1 / 3 else max(45.0, float(model["min_score"]) - 5) if wr > 0.55 else float(model["min_score"])
     tally: dict[str, int] = {}
     for c in judged:
         if not c["win"]:

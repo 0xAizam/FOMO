@@ -38,7 +38,10 @@ MAX_PRICE_AGE = timedelta(minutes=20)
 
 async def get_model(session: AsyncSession) -> dict[str, Any]:
     stored, _ = await load_snapshot(session, MODEL_KEY)
-    return {**pk.DEFAULT_MODEL, **(stored or {})}
+    stored = stored or {}
+    if int(stored.get("closed", 0)) < 10:                    # nothing learned yet: always use the current defaults, never a stale stored copy
+        return {**pk.DEFAULT_MODEL, "version": stored.get("version", 0), "closed": stored.get("closed", 0), "lessons": stored.get("lessons", {})}
+    return {**pk.DEFAULT_MODEL, **stored}
 
 
 def _f(value: Any) -> float | None:

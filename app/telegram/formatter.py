@@ -333,7 +333,7 @@ def format_holders(report: dict[str, Any], limit: int = 15) -> str:
 
 DIVIDER = "━━━━━━━━━━━━━━━━━━"
 FACTOR_TEXT = {
-    "consensus": "Smart-money agreement", "good_traders": "Good-trader wallets", "net_buying": "Net buying", "liquidity": "Liquidity",
+    "breadth": "How many independent smart wallets", "volume": "Smart-money money in", "consensus": "Smart-money agreement", "good_traders": "Good-trader wallets", "net_buying": "Net buying", "liquidity": "Liquidity",
     "risk": "Risk checks", "holders": "Holder structure", "history": "Our own price/liquidity history", "momentum": "Entry timing",
 }
 

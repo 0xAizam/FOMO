@@ -16,7 +16,7 @@ TOK = "PickTok" + "1" * 36
 
 
 def good_features(**over):
-    f = {"entry_price": 1.0, "liquidity_usd": 120_000.0, "net_usd": 5000.0, "buy_usd": 6000.0, "independent_buyers": 4, "consensus_score": 70,
+    f = {"entry_price": 1.0, "liquidity_usd": 120_000.0, "net_usd": 15000.0, "buy_usd": 20000.0, "independent_buyers": 6, "consensus_score": 70,
          "good_trader_buyers": 2, "risk_score": 15, "top10_holder_rate": 0.2, "bundler_rate": 0.05, "sniper_count": 2, "history_snapshots": 6,
          "liquidity_trend_ok": True, "change_1h": 20.0}
     return {**f, **over}
@@ -41,7 +41,7 @@ def test_score_uses_known_evidence_and_unknown_is_neither_bonus_nor_free_pass():
                                          good_trader_buyers=None))
     assert set(sparse["missing"]) == {"risk", "holders", "history", "good_traders"} and sparse["score"] < full["score"]
     weak = pk.score_pick(good_features(consensus_score=10, good_trader_buyers=0, liquidity_usd=21_000, change_1h=120, risk_score=60))
-    assert weak["score"] < 40
+    assert weak["score"] < 45
     boosted = pk.score_pick(good_features(), {"weights": {"good_traders": 1.5}})
     assert any(c["factor"] == "good_traders" and c["weight_multiplier"] == 1.5 for c in boosted["contributions"])
 
@@ -99,10 +99,10 @@ def test_learning_waits_for_enough_picks_then_moves_weights_targets_and_threshol
     assert "consensus" not in m["weights"]                                     # strong in every pick: nothing to compare against
     assert m["lessons"] == {"thin liquidity": 12} and m["version"] == 1 and m["closed"] == 30
     assert 0.12 <= m["target1"] <= 0.6 and m["target2"] >= m["target1"] + 0.2 and 0.10 <= m["stop"] <= 0.30
-    bad = pk.learn([closed(False, score=64)] * 9 + [closed(True, score=64)], pk.DEFAULT_MODEL)
-    assert bad["min_score"] == 65.0                                            # mid-score picks win less than a third: raise the bar by 5
+    bad = pk.learn([closed(False, score=55)] * 9 + [closed(True, score=55)], pk.DEFAULT_MODEL)
+    assert bad["min_score"] == 55.0                                            # mid-score picks win less than a third: raise the bar by 5
     for _ in range(20):
-        bad = pk.learn([closed(False, score=64)] * 12, bad)
+        bad = pk.learn([closed(False, score=55)] * 12, bad)
     assert bad["min_score"] <= 80.0
 
 
@@ -149,7 +149,7 @@ def test_generation_creates_a_pick_with_levels_evidence_and_the_good_trader_cred
     first, second, picks = env.run(run)
     assert first["created"] == 1 and second["created"] == 0 and len(picks) == 1
     p = picks[0]
-    assert float(p.entry_price) == 1.0 and float(p.target1) > 1.2 and float(p.stop) < 0.9 and p.status == "open" and float(p.score) >= 60
+    assert float(p.entry_price) == 1.0 and float(p.target1) > 1.2 and float(p.stop) < 0.9 and p.status == "open" and float(p.score) >= 50
     assert p.features["good_trader_buyers"] == 1 and any("good-trader" in r for r in p.reasons) and p.contributions
 
 
