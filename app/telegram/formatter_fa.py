@@ -313,6 +313,8 @@ _LEVEL_RX = [(re.compile(a), b) for a, b in [
     (r"^([\d.]+)x this token's average candle range \(([\d.]+)%\): a closer stop would be hit by normal noise",
      r"\1 برابر میانگین دامنه کندل این توکن (\2٪): استاپ نزدیک‌تر با نوسان عادی می‌خورد"),
     (r" - capped at (\d+)%", r" - حداکثر \1٪"),
+    (r"^learned from how earlier picks moved \((\d+)%\); this token's chart levels are judged alongside",
+     r"یادگرفته‌شده از حرکت پیک‌های قبلی (\1٪)؛ سطوح نمودار این توکن هم در کنارش سنجیده می‌شود"),
     (r"^just under the resistance at ([\d.e+-]+): price turned down there (\d+)x in the last 24h", r"کمی زیر مقاومت \1: قیمت در ۲۴ ساعت گذشته \2 بار از آنجا برگشته"),
     (r"^no resistance between \+10% and \+(\d+)%: the target learned from earlier picks \((\d+)%\)", r"مقاومتی بین +۱۰٪ و +\1٪ نیست: هدف یادگرفته‌شده از پیک‌های قبلی (\2٪)"),
     (r"^just under the next resistance at ([\d.e+-]+) \((\d+)x\)", r"کمی زیر مقاومت بعدی \1 (\2 بار)"),

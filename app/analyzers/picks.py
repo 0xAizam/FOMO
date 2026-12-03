@@ -146,6 +146,8 @@ def plan_levels(entry: float, risk_score: float | None, model: dict[str, Any] | 
     t1, t2, stop = base_levels(model, risk_score)
     baseline = {"target1": entry * (1 + t1), "target2": entry * (1 + t2), "stop": entry * (1 - stop)}
     chart = evidence_levels(entry, candles, (t1, t2, stop)) if candles else None
+    if chart and chart.get("reject"):
+        return {**baseline, "baseline": baseline, "reject": chart["reject"], "evidence": {"method": "rejected", "reason": chart["reject"]}}
     if chart:
         return {**chart, "baseline": baseline}
     why = f"not enough candles to read this token's chart ({len(candles or [])}): the levels learned from earlier picks"
@@ -158,6 +160,7 @@ SUPPORT_BAND = (0.08, 0.30)   # a support closer than 8% is inside memecoin nois
 STOP_MAX = 0.35
 NOISE_ATR = 2.0         # a stop closer than this many average candle ranges is hit by ordinary noise
 RESISTANCE_FROM = 0.10  # a resistance nearer than +10% is not worth a trade's costs
+MIN_REWARD_RISK = 0.8   # target 1 must be at least 0.8x the distance to the stop, or the trade is not worth taking
 
 
 def atr_pct(candles: list[dict[str, float]], period: int = 14) -> float | None:
@@ -222,16 +225,17 @@ def evidence_levels(entry: float, candles: list[dict[str, float]], base: tuple[f
     else:
         support = None
         stop_basis = f"no support 8-30% below the entry: the stop learned from earlier picks ({stop * 100:.0f}%)"
+    if NOISE_ATR * atr > STOP_MAX:
+        return {"reject": f"too volatile: its normal 5-minute swings ({atr * 100:.0f}% per candle) need a stop wider than {STOP_MAX * 100:.0f}%"}
     if stop < NOISE_ATR * atr:
         stop = NOISE_ATR * atr
         stop_basis = f"{NOISE_ATR:g}x this token's average candle range ({stop * 100:.1f}%): a closer stop would be hit by normal noise"
-    if stop > STOP_MAX:
-        stop, stop_basis = STOP_MAX, stop_basis + f" - capped at {STOP_MAX * 100:.0f}%"
+    stop = min(stop, STOP_MAX)
 
     zones = [z for z in _zones(highs + [max(c["h"] for c in candles)], max(atr, 0.02)) if z["price"] > entry]
     near = [z for z in zones if RESISTANCE_FROM <= z["price"] / entry - 1 <= t1 * 1.2]
     if near:
-        t1 = near[0]["price"] / entry - 1 - 0.25 * atr
+        t1 = max(near[0]["price"] / entry - 1 - 0.25 * atr, RESISTANCE_FROM)
         t1_basis = f"just under the resistance at {near[0]['price']:.8g}: price turned down there {int(near[0]['touches'])}x in the last 24h"
     else:
         t1_basis = f"no resistance between +10% and +{base[0] * 120:.0f}%: the target learned from earlier picks ({t1 * 100:.0f}%)"
@@ -242,6 +246,8 @@ def evidence_levels(entry: float, candles: list[dict[str, float]], base: tuple[f
     else:
         t2_basis = f"the target 2 learned from earlier picks ({t2 * 100:.0f}%): no nearer resistance in the data"
     t2 = max(t2, t1 + 0.10)
+    if t1 / stop < MIN_REWARD_RISK:
+        return {"reject": f"poor reward/risk: resistance at +{t1 * 100:.0f}% but the stop must be {stop * 100:.0f}% away ({t1 / stop:.1f}x)"}
     return {
         "target1": entry * (1 + t1), "target2": entry * (1 + t2), "stop": entry * (1 - stop),
         "evidence": {"method": "chart", "candles": len(candles), "atr_pct": round(atr * 100, 2),

@@ -364,22 +364,27 @@ def test_levels_start_from_the_learned_ones_and_move_to_this_tokens_support_and_
 def test_no_support_or_resistance_keeps_the_learned_levels_and_a_stop_is_never_inside_noise():
     flat = pk.plan_levels(1.0, 10, None, _chart([1.0] * 30, spread=0.005))
     assert flat["target1"] == pytest.approx(1.25) and flat["stop"] == pytest.approx(0.82) and "learned" in flat["evidence"]["stop"]
-    wild = pk.plan_levels(1.0, 10, None, _chart([1.0 + (0.1 if i % 2 else -0.1) for i in range(30)] + [1.0], spread=0.03))
-    assert 1 - wild["stop"] >= 2 * wild["evidence"]["atr_pct"] / 100 - 1e-9 or 1 - wild["stop"] == pytest.approx(pk.STOP_MAX)
+    wild = pk.plan_levels(1.0, 10, None, _chart([1.0 + (0.06 if i % 2 else -0.06) for i in range(30)] + [1.0], spread=0.01))
+    assert 1 - wild["stop"] >= 2 * wild["evidence"]["atr_pct"] / 100 - 1e-3 or 1 - wild["stop"] == pytest.approx(pk.STOP_MAX)
     few = pk.plan_levels(1.0, 10, None, _chart([1.0] * 5))
     assert few["evidence"]["method"] == "learned" and few["target1"] == pytest.approx(1.25)
 
 
-def test_the_learned_levels_take_over_only_when_they_won_more_often_on_our_own_picks():
+def test_the_chart_levels_take_over_only_when_they_won_more_often_on_our_own_picks():
     from app.services.picks import LEVELS_MIN_PICKS, compare_levels
 
-    class P:
-        def __init__(self, win, base_win):
-            self.win, self.realised_return = win, 0.2 if win else -0.2
-            self.features = {"baseline_win": base_win, "baseline_return": 0.2 if base_win else -0.2}
+    class P:   # live = learned levels, the chart levels judged alongside
+        def __init__(self, learned_win, chart_win):
+            self.win, self.realised_return = learned_win, 0.2 if learned_win else -0.2
+            self.features = {"levels": {"method": "learned"}, "alt_method": "chart", "alt_win": chart_win, "alt_return": 0.2 if chart_win else -0.2}
     few = compare_levels([P(False, True)] * 5)
-    assert few["method"] == "chart" and few["picks"] == 5                       # too few to decide
-    worse = compare_levels([P(False, True)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
-    assert worse["method"] == "learned" and worse["learned_win_rate"] > worse["chart_win_rate"]
-    better = compare_levels([P(True, False)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
-    assert better["method"] == "chart"
+    assert few["method"] == "learned" and few["picks"] == 5                       # too few to decide: the learned levels stay
+    better = compare_levels([P(False, True)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
+    assert better["method"] == "chart" and better["chart_win_rate"] > better["learned_win_rate"]
+    worse = compare_levels([P(True, False)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
+    assert worse["method"] == "learned"
+
+
+def test_too_volatile_or_poor_reward_risk_charts_are_rejected():
+    wild = pk.plan_levels(1.0, 10, None, _chart([1.0 + (0.3 if i % 2 else -0.3) for i in range(30)] + [1.0], spread=0.05))
+    assert "too volatile" in wild["reject"] and wild["target1"] == pytest.approx(1.25)      # the learned levels remain available
