@@ -62,6 +62,13 @@ def apply_signal_outcome(s: Signal, outcome: dict[str, Any], now: datetime) -> N
     s.updated_at = now
 
 
+def _float(value) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 async def _hot_row(session: AsyncSession, chain: str, token: str) -> dict[str, Any] | None:
     rows, at = await load_snapshot(session, HOT_KEY)
     for row in rows or []:
@@ -107,6 +114,7 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
         priced = [t for t in trades if t.get("price_usd") and t["traded_at"] <= now]
         latest = max(priced, key=lambda t: t["traded_at"], default=None)
         entry = latest if latest and now - latest["traded_at"] <= MAX_ENTRY_PRICE_AGE else None
+        entry_source = "last stored smart-money trade price" if entry else None
         liquidity = mcap = risk_score = None
         sources = ["stored smart-money trades"]
         risk_note = None
@@ -117,12 +125,22 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
                 report = await inspect_token(client, settings, token, chain)
                 engine = await intel.token_risk_engine(session, report, now)
                 liquidity, mcap, risk_score = report.get("liquidity_usd"), report.get("market_cap_usd"), engine["overall"]
+                live = _float(report.get("price_usd"))
+                if live and live > 0:   # the price right now beats a trade up to an hour old
+                    entry, entry_source = {"price_usd": live, "traded_at": now}, "live GMGN price at detection"
                 sources += ["gmgn token info", "gmgn token security", "gmgn token holders"]
                 if engine["level"] == "critical":
                     skipped_risky += 1
                     continue
             except Exception as exc:  # the signal is still valid without the live context; say so
                 risk_note = f"live context unavailable ({type(exc).__name__})"
+        if entry is None:   # GMGN unavailable and no recent trade: DexScreener / GeckoTerminal price right now
+            from app.services.alert_service import AlertService
+
+            live = _float((await AlertService._live_market(chain, token)).get("price_usd"))
+            if live and live > 0:
+                entry, entry_source = {"price_usd": live, "traded_at": now}, "public market price at detection (DexScreener / GeckoTerminal)"
+                sources.append("public market price")
         if liquidity is None:
             hot = await _hot_row(session, chain, token)
             if hot:
@@ -140,7 +158,7 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
             wallets=c.get("buyer_list", [])[:50], data_sources=sources,
             payload={"risk_note": risk_note, "reasons": c["reasons"], "caveats": c["caveats"], "buy_usd": c["buy_usd"], "sell_usd": c["sell_usd"],
                      "weighted_votes": c["weighted_votes"], "unrated_wallets": len(c["unrated_wallets"]),
-                     "window_hours": 24, "entry_price_source": "last stored smart-money trade price" if entry else None},
+                     "window_hours": 24, "entry_price_source": entry_source},
         ))
         created += 1
         # commit at once: the loop goes on for minutes over thousands of tokens, and an uncommitted insert would hold

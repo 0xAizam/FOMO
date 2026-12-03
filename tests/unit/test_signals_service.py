@@ -139,3 +139,24 @@ async def test_backtest_replays_history_and_reports_coverage(factory):
     assert h1["evaluated"] >= 1
     assert any("Clusters are not used" in m for m in data["method"]) and data["limitations"]
     assert data["signals"][0]["token"] == f"sol:{TOK}"
+
+
+async def test_an_old_trade_price_is_replaced_by_the_price_at_detection(factory, monkeypatch):
+    from app.services import inspector
+    from app.services.alert_service import AlertService
+
+    stale = "TokenD" + "4" * 36
+    await seed(factory, [row(i, f"D{i}", 600 - i * 10, token=stale) for i in range(4)])          # newest trade 9h+ old
+
+    async def offline(*a, **k):
+        raise RuntimeError("GMGN down")
+
+    async def public(chain, address):
+        return {"price_usd": 0.0234}
+    monkeypatch.setattr(inspector, "inspect_token", offline)
+    monkeypatch.setattr(AlertService, "_live_market", staticmethod(public))
+    async with factory() as s:
+        await svc.scan(s, SETTINGS, NOW, client=object())
+        sig = (await s.scalars(select(Signal).where(Signal.token_address == stale))).one()
+        assert sig.status == "pending" and float(sig.entry_price) == 0.0234 and sig.entry_price_at.replace(tzinfo=UTC) == NOW
+        assert "DexScreener" in sig.payload["entry_price_source"]
