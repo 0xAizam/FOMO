@@ -378,11 +378,11 @@ def test_the_chart_levels_take_over_only_when_they_won_more_often_on_our_own_pic
             self.win, self.realised_return = learned_win, 0.2 if learned_win else -0.2
             self.features = {"levels": {"method": "learned"}, "alt_method": "chart", "alt_win": chart_win, "alt_return": 0.2 if chart_win else -0.2}
     few = compare_levels([P(False, True)] * 5)
-    assert few["method"] == "learned" and few["picks"] == 5                       # too few to decide: the learned levels stay
+    assert few["method"] == "chart" and few["picks"] == 5                         # too few to decide: each pick keeps its own chart levels
     better = compare_levels([P(False, True)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
     assert better["method"] == "chart" and better["chart_win_rate"] > better["learned_win_rate"]
     worse = compare_levels([P(True, False)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
-    assert worse["method"] == "learned"
+    assert worse["method"] == "learned"                                             # only evidence from our own picks switches back
 
 
 def test_too_volatile_or_poor_reward_risk_charts_are_rejected():

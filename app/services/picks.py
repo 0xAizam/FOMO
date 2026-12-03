@@ -317,7 +317,7 @@ async def relearn(session: AsyncSession, now: datetime | None = None) -> dict[st
 def compare_levels(closed: list[Pick]) -> dict[str, Any]:
     """Chart-adjusted levels vs the learned levels on the SAME closed picks (one used live, the other judged alongside).
     Win rate decides (it is what matters most here), the average return breaks a tie. Until LEVELS_MIN_PICKS picks have
-    both results the learned levels stay: a replay of 22 stored signals did not show the chart levels doing better."""
+    both results the chart levels stay (every pick gets its own levels). A replay of 22 stored signals showed no clear difference."""
     def result(p: Pick, method: str) -> tuple[bool | None, float]:
         f = p.features or {}
         live = (f.get("levels") or {}).get("method", "learned")
@@ -342,7 +342,7 @@ def compare_levels(closed: list[Pick]) -> dict[str, Any]:
     return out
 
 
-DEFAULT_LEVELS = "learned"
+DEFAULT_LEVELS = "chart"   # per-token levels from the chart; the learned ones are judged alongside and take over only if they win more
 
 
 async def levels_method(session: AsyncSession) -> str:
