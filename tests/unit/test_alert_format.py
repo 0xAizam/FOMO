@@ -54,3 +54,23 @@ async def test_a_token_alert_with_another_type_prefix_still_uses_the_token_forma
     payload = {"type": "SOMETHING_NEW", "chain": "sol", "address": "So" + "1" * 40, "text": "hello token"}
     await service.create_provider_alert(session, payload, event_id="x1")
     assert "WHALE ALERT" not in notifier.sent[0][0] and "hello token" in notifier.sent[0][0]
+
+
+def test_alert_shows_market_cap_and_one_metric_per_line():
+    from app.telegram.formatter import format_token_alert
+    from app.telegram.formatter_fa import format_token_alert_fa
+    payload = {"type": "GMGN_WATCHLIST_MOVE", "chain": "sol", "address": "Tok1111111111111111111111111111111111111111", "symbol": "QQ",
+               "text": "Watchlist QQ is moving · 5m +3.00% · 1h -2.00% · price 0.0001", "usdValue": 9000,
+               "market": {"market_cap_usd": 1_250_000, "price_usd": 0.00001234, "liquidity_usd": 80_000, "volume_usd": 9000,
+                          "change_5m": 3.0, "change_1h": -2.0}}
+    lines = format_token_alert("GMGN_WATCHLIST_MOVE", payload).split(chr(10))
+    assert any(x.startswith("💰 Market cap: <b>$1.2") for x in lines)
+    assert any(x.startswith("💵 Price: <code>$0.00001234") for x in lines)
+    assert "⏱ 5 min: 🟢 <b>+3.0%</b>" in lines and "🕐 1 hour: 🔴 <b>-2.0%</b>" in lines   # each change on its own line
+    fa = format_token_alert_fa("GMGN_WATCHLIST_MOVE", payload)
+    assert "ارزش بازار" in fa and "۵ دقیقه" in fa and "۱ ساعت" in fa
+
+
+def test_price_text_keeps_tiny_prices_readable():
+    from app.telegram.formatter import price_text
+    assert price_text(0.00001234) == "$0.00001234" and price_text(2.5) == "$2.5" and price_text(None) == "—"

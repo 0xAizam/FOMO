@@ -129,7 +129,7 @@ class SignalScanner:
             "type": "GMGN_WATCH_SIGNAL", "chain": item.chain, "address": item.address, "symbol": symbol,
             "text": signal_text(symbol, res, event), "resolution": res,
             "dump_pct": event["dump_pct"], "pump_pct": event["pump_pct"], "forming": event["forming"],
-            "price": event["price"], "source": "watchlist", "capturedAt": datetime.now(UTC).isoformat(),
+            "price": event["price"], "market": {"price_usd": event["price"]}, "source": "watchlist", "capturedAt": datetime.now(UTC).isoformat(),
         }
         created = await alert_service.create_provider_alert(
             session, payload, event_id=f"sig:{item.chain}:{item.address}:{res}:{event['t']}",

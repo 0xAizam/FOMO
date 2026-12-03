@@ -20,6 +20,7 @@ from app.database.models import WatchlistItem
 from app.providers.gmgn import GmgnClient
 from app.services.alert_service import AlertService
 from app.services.gmgn_market import _number, _token_row
+from app.telegram.formatter import market_of
 
 LOGGER = logging.getLogger("watchlist")
 
@@ -112,6 +113,7 @@ async def refresh_watchlist(session: AsyncSession, settings: Settings,
                         f"price {row.get('price_usd') or 0:.8g}"
                     ),
                     "usdValue": row.get("volume_usd"),
+                    "market": market_of(row),
                     "source": "watchlist",
                     "capturedAt": datetime.now(UTC).isoformat(),
                     # one alert per token per hour, not one per 5-minute refresh

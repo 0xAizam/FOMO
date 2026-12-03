@@ -9,7 +9,17 @@ import re
 from html import escape
 from typing import Any
 
-from app.telegram.formatter import CHAIN_EMOJI, DIVIDER, _bar, _price, money, short, token_links
+from app.telegram.formatter import (
+    CHAIN_EMOJI,
+    DIVIDER,
+    _bar,
+    _price,
+    alert_points,
+    market_lines,
+    money,
+    short,
+    token_links,
+)
 
 RLM = "‏"
 
@@ -52,6 +62,9 @@ _RX: list[tuple[re.Pattern[str], str]] = [(re.compile(a), b) for a, b in [
     (r"^elevated risk score$", r"امتیاز ریسک بالا"), (r"^only the minimum four independent buyers$", r"فقط حداقل چهار خریدار مستقل"),
     (r"^it did rise 12%\+ first: the target may be too far$", r"ابتدا ۱۲٪+ بالا رفت: شاید هدف خیلی دور است"), (r"^no stored factor stands out$", r"هیچ عامل ذخیره‌شده‌ای برجسته نیست"),
     (r"^Still open\.$", r"هنوز باز است."), (r"^No usable price data to judge this pick\.$", r"داده قیمت قابل‌استفاده‌ای برای قضاوت این پیک نیست."),
+    (r"^GMGN trending (\w+) #(\d+)$", r"ترند GMGN بازه \1 رتبه \2"),
+    (r"^(\d+) smart \+ (\d+) KOL wallets bought (\$[\d,.KMB]+) \[([a-z_]+)\]$", r"\1 کیف هوشمند + \2 KOL به ارزش \3 خریدند [\4]"),
+    (r"^(\d+) smart wallets hold/traded$", r"\1 کیف هوشمند نگه داشته یا معامله کرده‌اند"),
     (r"(\d+) min\b", r"\1 دقیقه"), (r"(\d+)h (\d+)m", r"\1 ساعت و \2 دقیقه"),
 ]]
 _FACTORS = {k: v for k, v in FACTOR_FA.items()}
@@ -111,6 +124,8 @@ def format_pick_message_fa(p: dict[str, Any], f: dict[str, Any] | None = None) -
              "<b>📍 برنامه</b>", f"ورود ≈ <code>{_price(p['entry_price'])}</code>",
              f"🎯 هدف ۱  <code>{_price(p['target1'])}</code>  <b>+{p['target1_pct'] * 100:.0f}٪</b>", f"🎯 هدف ۲  <code>{_price(p['target2'])}</code>  <b>+{p['target2_pct'] * 100:.0f}٪</b>",
              f"🛑 استاپ  <code>{_price(p['stop'])}</code>  <b>{p['stop_pct'] * 100:.0f}٪</b>", f"⏳ اعتبار {p['horizon_hours']} ساعت" + (f" · نسبت سود به ضرر ≈ {rr:.1f}" if rr else ""), "",
+             *market_lines({"market_cap_usd": f.get("market_cap_usd"), "liquidity_usd": f.get("liquidity_usd"), "holders": f.get("holders"),
+                            "change_5m": f.get("change_5m"), "change_1h": f.get("change_1h")}, MARKET_LABELS_FA, "<b>📊 بازار هنگام ورود</b>"), "",
              "<b>✅ چرا انتخاب شد</b>", *_fa_why(f), ""]
     if p.get("contributions"):
         lines.append("<b>📊 امتیاز چگونه ساخته شد</b>")
@@ -229,4 +244,60 @@ def format_hype_fa(data: dict[str, Any], limit: int = 8) -> str:
             lines.append(f"• {escape(e)}")
         lines.append(f"<code>{escape(i['address'])}</code>")
     lines += ["", "<i>جستجوی X بدون کلید API ممکن نیست، پس هایپ ارگانیک X فقط برای پست‌های دنبال‌شده دیده می‌شود. بوست‌ها تبلیغ پولی‌اند. توصیه مالی نیست.</i>"]
+    return _l(*lines)[:4000]
+
+
+MARKET_LABELS_FA = {"market_cap": "💰 ارزش بازار", "price": "💵 قیمت", "liquidity": "💧 نقدینگی", "volume": "📊 حجم ۲۴ ساعته",
+                    "holders": "👥 هولدرها", "5m": "⏱ ۵ دقیقه", "1h": "🕐 ۱ ساعت", "6h": "🕕 ۶ ساعت", "24h": "📅 ۲۴ ساعت"}
+
+ALERT_FA = {
+    "GMGN_SMART_MONEY": ("🧠", "خوشه پول هوشمند", "کیف‌هایی که GMGN آن‌ها را پول هوشمند یا KOL می‌داند، نزدیک به هم این توکن را خریده‌اند. خوشه قوی یعنی چند نفر هم‌نظرند - ولی باز هم ممکن است اشتباه کنند."),
+    "GMGN_HOT_TOKEN": ("🔥", "توکن داغ", "امتیاز داغی توکن (۰ تا ۱۰۰) از آستانه هشدار شما گذشته: چند منبع مستقل همزمان آن را نشان می‌دهند و امنیتش بررسی شده."),
+    "GMGN_WATCHLIST_MOVE": ("⭐", "حرکت در واچ‌لیست", "توکنی که در واچ‌لیست گذاشته‌اید در ۵ دقیقه یا ۱ ساعت گذشته حرکت تندی داشته."),
+    "GMGN_WATCH_SIGNAL": ("📡", "سیگنال واچ‌لیست · دامپ ← پامپ", "یک کندل دست‌کم به اندازه آستانه دامپ افتاد و کندل بعدی دست‌کم به اندازه آستانه پامپ بالا رفت. این توصیف اتفاق است، پیش‌بینی حرکت بعدی نیست."),
+    "GMGN_TRENDING": ("📈", "ترند", "توکن همین الان در رتبه‌بندی ترند GMGN است."),
+    "GMGN_NEW_TOKEN": ("🆕", "توکن جدید", "توکنی تازه روی لانچپد ساخته شده. توکن‌های جدید پرریسک‌ترین‌اند: بیشترشان صفر می‌شوند."),
+    "GMGN_NEAR_GRADUATION": ("🎓", "نزدیک فارغ‌التحصیلی", "توکن لانچپد نزدیک پر شدن منحنی و رفتن به استخر واقعی DEX است."),
+    "GMGN_HOT_SEARCH": ("🔎", "پرجستجو", "توکن جزو پرجستجوترین‌های GMGN است."),
+}
+
+_LEVEL_FA = {"very_strong": "خیلی قوی", "strong": "قوی", "moderate": "متوسط", "weak": "ضعیف"}
+
+
+def alert_points_fa(alert_type: str, payload: dict[str, Any]) -> list[str]:
+    d = payload.get("details") or {}
+    if alert_type == "GMGN_SMART_MONEY" and d:
+        pts = [f"{d.get('smart_buyers', 0)} کیف پول هوشمند + {d.get('kol_buyers', 0)} KOL خریدند",
+               f"در مجموع {money(d.get('buy_usd'))} ظرف {float(d.get('span_minutes') or 0):.0f} دقیقه"]
+        if d.get("level"):
+            pts.append(f"قدرت خوشه: {_LEVEL_FA.get(str(d['level']), str(d['level']))}")
+        return pts
+    if alert_type == "GMGN_HOT_TOKEN" and d:
+        return [f"امتیاز داغی {float(d.get('heat') or 0):.0f} از ۱۰۰", *[tr(str(r)) for r in (d.get("reasons") or [])[:4]]]
+    if alert_type == "GMGN_WATCHLIST_MOVE":
+        return [f"{payload.get('symbol') or 'توکن'} در واچ‌لیست شما تند حرکت می‌کند"]
+    if alert_type == "GMGN_WATCH_SIGNAL" and payload.get("dump_pct") is not None:
+        pts = [f"کندل {payload.get('resolution', '')}: قرمز {float(payload['dump_pct']):+.1f}٪", f"کندل بعدی: سبز {float(payload.get('pump_pct') or 0):+.1f}٪"]
+        if payload.get("forming"):
+            pts.append("کندل سبز هنوز در حال شکل‌گیری است")
+        return pts
+    return [tr(x) for x in alert_points(alert_type, payload)]
+
+
+def format_token_alert_fa(alert_type: str, payload: dict[str, Any]) -> str:
+    icon, title, meaning = ALERT_FA.get(alert_type, ("🔔", alert_type.replace("GMGN_", "").replace("_", " "), "رویدادی از منابع داده‌ای که برنامه دنبال می‌کند."))
+    symbol, chain, address = payload.get("symbol"), payload.get("chain"), payload.get("address")
+    head = f"{icon} <b>{escape(title)}</b>"
+    if symbol or address:
+        head += f" · <b>{escape(str(symbol or short(address)))}</b>" + (f" <i>{escape(str(chain))}</i>" if chain else "")
+    lines = [head, DIVIDER, "📌 <b>چه اتفاقی افتاد</b>", *[f"• {escape(x)}" for x in alert_points_fa(alert_type, payload)]]
+    lines += [f"⚠️ {escape(tr(str(w)))}" for w in (payload.get("flags") or [])[:3]]
+    market = market_lines(payload.get("market"), MARKET_LABELS_FA, "📊 <b>بازار</b>")
+    if market:
+        lines += ["", *market]
+    lines += ["", f"💡 <b>یعنی چه:</b> {escape(meaning)}"]
+    if address:
+        lines.append(f"🔎 <b>اول بررسی کنید:</b> /check <code>{escape(address)}</code> (امنیت و هولدرها) · /trades · /chart")
+        lines += ["", f"<code>{escape(address)}</code>", token_links(chain, address)]
+    lines.append("<i>فقط اطلاعات است، توصیه مالی نیست.</i>")
     return _l(*lines)[:4000]

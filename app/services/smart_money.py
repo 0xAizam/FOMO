@@ -397,6 +397,8 @@ async def refresh_smart_money(
                     f"${row['buy_usd']:,.0f} in {row['span_minutes']:.0f} min [{row['level']}]"
                 ),
                 "usdValue": row["buy_usd"], "source": "gmgn",
+                "details": {k: row.get(k) for k in ("smart_buyers", "kol_buyers", "buy_usd", "span_minutes", "level")},
+                "market": {"price_usd": row.get("avg_buy_price_usd")} if row.get("avg_buy_price_usd") else {},
                 "capturedAt": datetime.now(UTC).isoformat(),
             }
             created = await alert_service.create_provider_alert(

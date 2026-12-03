@@ -1,3 +1,4 @@
+import inspect
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -5,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import Alert
 from app.monitoring.deduplication import Deduplicator
-from app.telegram.formatter import format_alert, format_token_alert
+from app.telegram.formatter import MARKET_KEYS, format_alert, format_token_alert
+from app.telegram.formatter_fa import format_token_alert_fa
 
 
 class AlertService:
@@ -35,6 +37,9 @@ class AlertService:
                 extra = {}
                 if getattr(self.notifier, "supports_buttons", False) and payload.get("address") and payload.get("chain"):
                     extra["token"] = (payload["chain"], payload["address"])      # Check / Holders / Trades / chart buttons
+                await self._fill_market(session, payload)
+                if "fa" in inspect.signature(self.notifier.send).parameters:              # Persian copy for chats set to /lang fa
+                    extra["fa"] = format_token_alert_fa(alert_type, payload)
                 if await self.notifier.send(format_token_alert(alert_type, payload), html=True, **extra):
                     alert.sent_at = datetime.now(UTC)
                 return alert
@@ -48,6 +53,27 @@ class AlertService:
             if await self.notifier.send(message):
                 alert.sent_at = datetime.now(UTC)
         return alert
+
+    @staticmethod
+    async def _fill_market(session: AsyncSession, payload: dict) -> None:
+        """Market cap, liquidity, volume and price changes from the latest hot-token snapshot when the alert itself lacks them."""
+        if not payload.get("address"):
+            return
+        try:
+            # local import: smart_money imports this module
+            from app.services.smart_money import load_snapshot
+
+            rows, _ = await load_snapshot(session, "hot_tokens")
+        except Exception:
+            return
+        addr = str(payload["address"]).lower()
+        row = next((r for r in rows or [] if str(r.get("address", "")).lower() == addr and r.get("chain") == payload.get("chain")), None)
+        if row:
+            market = dict(payload.get("market") or {})
+            for key in MARKET_KEYS:
+                if market.get(key) is None and row.get(key) is not None:
+                    market[key] = row[key]
+            payload["market"] = market
 
     async def evaluate_score(self, session: AsyncSession, trader_id: int, score, previous, username: str | None, rank: int | None, threshold: float = 75, confidence_threshold: float = 70) -> Alert | None:
         if score.score is None or score.confidence < confidence_threshold:

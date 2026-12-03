@@ -162,7 +162,7 @@ async def test_scanner_raises_one_signal_with_a_chart_and_respects_the_budget(db
         assert second["checked"] == 2  # the 2 pairs left over; nothing is re-checked before its interval
         total = first["signals"] + second["signals"]
         assert total == 1
-    assert len(notifier.texts) == 1 and "WATCH SIGNAL" in notifier.texts[0] and "HADES 15m" in notifier.texts[0]
+    assert len(notifier.texts) == 1 and "WATCH SIGNAL" in notifier.texts[0] and "15m candle: red" in notifier.texts[0]
     assert len(notifier.photos) == 1 and notifier.photos[0][0] == b"\x89PNG\r\n\x1a\n"
 
 

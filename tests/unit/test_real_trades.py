@@ -174,7 +174,7 @@ def test_the_check_message_contains_the_received_line():
 def test_every_alert_type_has_a_title_a_meaning_and_what_to_check():
     for kind in ALERT_INFO:
         msg = format_token_alert(kind, {"text": "something <b>happened</b>", "chain": "sol", "address": TOK, "symbol": "QQ", "usdValue": 4200})
-        assert "What happened:" in msg and "What this means:" in msg and "Check first:" in msg and "/check" in msg and "/trades" in msg
+        assert "WHAT HAPPENED" in msg and "What this means:" in msg and "Check first:" in msg and "/check" in msg and "/trades" in msg
         assert "&lt;b&gt;happened" in msg and "<b>happened" not in msg                       # the text is escaped
         assert "not financial advice" in msg and TOK in msg
     smart = format_token_alert("GMGN_SMART_MONEY", {"text": "3 smart wallets bought", "chain": "sol", "address": TOK, "symbol": "QQ", "usdValue": 4200})

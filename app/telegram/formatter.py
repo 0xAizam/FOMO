@@ -47,6 +47,72 @@ def pct(value: Any) -> str:
     return f"{'▲' if number >= 0 else '▼'}{abs(number):.1f}%"
 
 
+def _f(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None and value != "" else None
+    except (TypeError, ValueError):
+        return None
+
+
+def price_text(value: Any) -> str:
+    """$0.00001234 style: enough significant digits for tiny prices, no scientific notation."""
+    v = _f(value)
+    if v is None or v <= 0:
+        return "—"
+    if v >= 1:
+        return f"${v:,.4f}".rstrip("0").rstrip(".")
+    digits = f"{v:.12f}".split(".")[1]
+    zeros = len(digits) - len(digits.lstrip("0"))
+    return f"${v:.{zeros + 4}f}"
+
+
+def move(value: Any) -> str:
+    """🟢 +12.3% / 🔴 -4.0% / ⚪ 0.0%."""
+    v = _f(value)
+    if v is None:
+        return "—"
+    icon = "🟢" if v > 0.05 else "🔴" if v < -0.05 else "⚪"
+    return f"{icon} <b>{v:+.1f}%</b>"
+
+
+MARKET_KEYS = ("market_cap_usd", "price_usd", "liquidity_usd", "volume_usd", "holders", "change_5m", "change_1h", "change_6h", "change_24h")
+
+
+def market_of(row: dict[str, Any] | None) -> dict[str, Any]:
+    """The market fields of a token row (missing ones left out)."""
+    return {k: row[k] for k in MARKET_KEYS if row and row.get(k) is not None}
+
+
+MARKET_LABELS = {"market_cap": "💰 Market cap", "price": "💵 Price", "liquidity": "💧 Liquidity", "volume": "📊 Volume 24h",
+                 "holders": "👥 Holders", "5m": "⏱ 5 min", "1h": "🕐 1 hour", "6h": "🕕 6 hours", "24h": "📅 24 hours"}
+
+
+def market_lines(m: dict[str, Any] | None, labels: dict[str, str] | None = None, title: str = "📊 <b>MARKET</b>") -> list[str]:
+    """One fact per line - market cap, price, liquidity, volume, holders, then each price change on its own line.
+    Lines without data are left out; nothing is printed when nothing is known."""
+    m = m or {}
+    labels = labels or MARKET_LABELS
+    out = []
+    if _f(m.get("market_cap_usd")):
+        out.append(f"{labels['market_cap']}: <b>{money(m['market_cap_usd'])}</b>")
+    if _f(m.get("price_usd")):
+        out.append(f"{labels['price']}: <code>{price_text(m['price_usd'])}</code>")
+    if _f(m.get("liquidity_usd")):
+        out.append(f"{labels['liquidity']}: {money(m['liquidity_usd'])}")
+    if _f(m.get("volume_usd")):
+        out.append(f"{labels['volume']}: {money(m['volume_usd'])}")
+    if m.get("holders"):
+        try:
+            out.append(f"{labels['holders']}: {int(m['holders']):,}")
+        except (TypeError, ValueError):
+            pass
+    changes = [f"{labels[k]}: {move(m.get('change_' + k))}" for k in ("5m", "1h", "6h", "24h") if _f(m.get("change_" + k)) is not None]
+    if out and changes:
+        out.append("")
+    out += changes
+    return [title, *out] if out else []
+
+
 def token_links(chain: str | None, address: str | None) -> str:
     if not address:
         return ""
@@ -71,10 +137,9 @@ def format_hot_token(index: int, row: dict[str, Any]) -> str:
     lines = [
         f"<b>{index}. {token_name(row)}</b>  🔥 <b>{float(row.get('heat') or 0):.0f}</b>  "
         f"<i>{escape(str(row.get('chain') or ''))}</i>",
-        f"💰 MC {money(row.get('market_cap_usd'))} · 💧 Liq {money(row.get('liquidity_usd'))} · "
-        f"📊 Vol {money(row.get('volume_usd'))}",
-        f"⏱ 5m {pct(row.get('change_5m'))} · 1h {pct(row.get('change_1h'))}",
+        *market_lines(row, title=""),
     ]
+    lines = [x for x in lines if x != ""]
     sm = row.get("smart_money")
     if sm:
         lines.append(
@@ -168,6 +233,31 @@ ALERT_INFO: dict[str, tuple[str, str, str, str | None]] = {
 }
 
 
+def alert_points(alert_type: str, payload: dict[str, Any]) -> list[str]:
+    """The event as short separate points instead of one long sentence (structured fields first, the stored text as fallback)."""
+    d = payload.get("details") or {}
+    if alert_type == "GMGN_SMART_MONEY" and d:
+        pts = [f"{d.get('smart_buyers', 0)} smart-money wallets + {d.get('kol_buyers', 0)} KOL bought",
+               f"together {money(d.get('buy_usd'))} within {float(d.get('span_minutes') or 0):.0f} min"]
+        if d.get("level"):
+            pts.append(f"cluster strength: {str(d['level']).replace('_', ' ')}")
+        return pts
+    if alert_type == "GMGN_HOT_TOKEN" and d:
+        return [f"heat score {float(d.get('heat') or 0):.0f}/100", *[str(r) for r in (d.get("reasons") or [])[:4]]]
+    if alert_type == "GMGN_WATCHLIST_MOVE":
+        return [str(payload.get("text") or "watchlist token is moving").split(" · ")[0]]   # the numbers go to the market block
+    if alert_type == "GMGN_WATCH_SIGNAL" and payload.get("dump_pct") is not None:
+        pts = [f"{payload.get('resolution', '')} candle: red {float(payload['dump_pct']):+.1f}%", f"next candle: green {float(payload.get('pump_pct') or 0):+.1f}%"]
+        if payload.get("forming"):
+            pts.append("the green candle is still forming")
+        return pts
+    text = str(payload.get("text") or "-")
+    text = text.split(" | risk:")[0]
+    head, _, rest = text.partition(" - ")
+    parts = [head] + [p for chunk in rest.split(";") for p in chunk.split(" · ")] if rest else [p for p in text.split(" · ")]
+    return [p.strip() for p in parts if p.strip()]
+
+
 def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
     """One alert, laid out the same way every time: what it is, what happened, what it means, what to check."""
     icon, title, meaning, value_label = ALERT_INFO.get(
@@ -176,9 +266,14 @@ def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
     head = f"{icon} <b>{escape(title)}</b>"
     if symbol or address:
         head += f" · <b>{escape(str(symbol or short(address)))}</b>" + (f" <i>{escape(str(chain))}</i>" if chain else "")
-    lines = [head, DIVIDER, f"📌 <b>What happened:</b> {escape(str(payload.get('text') or '-'))}"]
-    if value_label and payload.get("usdValue") is not None:
-        lines.append(f"💵 <b>{value_label}:</b> {money(payload['usdValue'])}")
+    lines = [head, DIVIDER, "📌 <b>WHAT HAPPENED</b>", *[f"• {escape(x)}" for x in alert_points(alert_type, payload)]]
+    warn = payload.get("flags") or []
+    lines += [f"⚠️ {escape(str(w))}" for w in warn[:3]]
+    market = market_lines(payload.get("market"))
+    if market:
+        lines += ["", *market]
+    elif value_label and payload.get("usdValue") is not None:
+        lines += ["", f"💵 <b>{value_label}:</b> {money(payload['usdValue'])}"]
     lines += ["", f"💡 <b>What this means:</b> {escape(meaning)}"]
     if address:
         lines.append(f"🔎 <b>Check first:</b> /check <code>{escape(address)}</code> (safety and holders) · /trades (real buys and sells) · /chart")
@@ -406,6 +501,8 @@ def format_pick_message(p: dict[str, Any], f: dict[str, Any] | None = None) -> s
              f"🎯 Target 2  <code>{_price(p['target2'])}</code>  <b>+{p['target2_pct'] * 100:.0f}%</b>",
              f"🛑 Stop  <code>{_price(p['stop'])}</code>  <b>{p['stop_pct'] * 100:.0f}%</b>",
              f"⏳ Valid {p['horizon_hours']}h" + (f" · reward/risk ≈ {rr:.1f}" if rr else ""), "",
+             *market_lines({"market_cap_usd": f.get("market_cap_usd"), "liquidity_usd": f.get("liquidity_usd"), "holders": f.get("holders"),
+                            "change_5m": f.get("change_5m"), "change_1h": f.get("change_1h")}, title="<b>📊 MARKET AT ENTRY</b>"), "",
              "<b>✅ WHY IT QUALIFIES</b>", *pick_why(f), ""]
     if p.get("contributions"):
         lines.append("<b>📊 HOW THE SCORE WAS BUILT</b>")
@@ -553,13 +650,15 @@ def format_inspection(report: dict[str, Any]) -> str:
     chain = report.get("chain")
     name = escape(str(report.get("symbol") or report.get("name") or short(report.get("address"))))
     lines = [
-        f"{VERDICT_ICON.get(verdict['level'], '')} <b>{name}</b> <i>{escape(str(chain))}</i> — {escape(verdict['label'])}",
-        f"Price {report.get('price_usd') and f'${report['price_usd']:.6g}' or '—'} · MC {money(report.get('market_cap_usd'))} · "
-        f"Liq {money(report.get('liquidity_usd'))} · Vol24h {money(report.get('volume_24h_usd'))}",
-        f"👥 Holders: <b>{report.get('holder_count') if report.get('holder_count') is not None else '—'}</b>",
+        f"{VERDICT_ICON.get(verdict['level'], '')} <b>{name}</b> <i>{escape(str(chain))}</i>",
+        f"<b>{escape(verdict['label'])}</b>", DIVIDER,
+        *market_lines({"market_cap_usd": report.get("market_cap_usd"), "price_usd": report.get("price_usd"), "liquidity_usd": report.get("liquidity_usd"),
+                       "volume_usd": report.get("volume_24h_usd"), "holders": report.get("holder_count"),
+                       "change_5m": (report.get("change") or {}).get("5m"), "change_1h": (report.get("change") or {}).get("1h")}),
+        "",
     ]
     if verdict["reasons"]:
-        lines.append("⚠️ " + escape("; ".join(verdict["reasons"][:5])))
+        lines += ["⚠️ <b>WATCH OUT</b>", *[f"• {escape(r)}" for r in verdict["reasons"][:5]]]
     sec = report.get("security") or {}
     if sec:
         lines.append("🔐 " + escape(", ".join(f"{k}={v}" for k, v in list(sec.items())[:6])))
@@ -593,14 +692,16 @@ def format_signal_alert(s: dict[str, Any]) -> str:
     name = escape(str(s.get("token_symbol") or short(s.get("token_address"))))
     entry = s.get("entry_price")
     lines = [
-        f"📡 <b>CONSENSUS SIGNAL</b> · {name} <i>{escape(str(s.get('chain')))}</i>",
-        f"{escape(str(s.get('level', '')).replace('_', ' '))} · score <b>{float(s.get('score', 0)):.0f}</b> · "
-        f"{s.get('independent_buyers')} independent smart wallets",
-        f"Reference price: {('$' + format(entry, '.6g')) if entry else 'unknown'}",
+        f"📡 <b>CONSENSUS SIGNAL</b> · <b>{name}</b> <i>{escape(str(s.get('chain')))}</i>", DIVIDER,
+        f"📶 Level: <b>{escape(str(s.get('level', '')).replace('_', ' '))}</b>",
+        f"🎯 Score: <b>{float(s.get('score', 0)):.0f}/100</b>",
+        f"🧠 Independent smart wallets: <b>{s.get('independent_buyers')}</b>",
     ]
-    reasons = [str(r) for r in (s.get("reasons") or [])][:3]
-    if reasons:
-        lines.append("<i>" + escape(" · ".join(reasons)) + "</i>")
+    reasons = [str(r) for r in (s.get("reasons") or [])][:4]
+    lines += [f"• {escape(r)}" for r in reasons]
+    market = market_lines({"market_cap_usd": s.get("market_cap_usd"), "price_usd": entry, "liquidity_usd": s.get("liquidity_usd")})
+    lines += ["", *market] if market else ["", "💵 Reference price: unknown"]
+    lines.append("")
     lines.append("<b>What this means:</b> several smart wallets that do NOT share a funder bought this token and the combined score reached your threshold. "
                  "It is a consensus, not a prediction.")
     lines.append(f"<b>Check first:</b> /check <code>{escape(str(s.get('token_address')))}</code> · /trades")
@@ -614,8 +715,13 @@ def format_early_entry_alert(e: dict[str, Any]) -> str:
     delay = e.get("delay_seconds")
     when = "—" if delay is None else (f"{delay / 60:.0f} min" if delay < 7200 else f"{delay / 3600:.1f} h")
     return "\n".join([
-        f"🚀 <b>EARLY ENTRY</b> · {name} <i>{escape(str(e.get('chain')))}</i>",
-        f"Wallet <code>{escape(short(e.get('wallet')))}</code> bought {when} after creation · score <b>{float(e.get('score') or 0):.0f}</b>",
+        f"🚀 <b>EARLY ENTRY</b> · <b>{name}</b> <i>{escape(str(e.get('chain')))}</i>", DIVIDER,
+        f"👛 Wallet: <code>{escape(short(e.get('wallet')))}</code>",
+        f"⏱ Bought: {when} after the token was created",
+        f"🎯 Early-entry score: <b>{float(e.get('score') or 0):.0f}</b>",
+        *([""] + market_lines({"market_cap_usd": e.get("market_cap_usd"), "price_usd": e.get("entry_price"), "liquidity_usd": e.get("liquidity_usd")})
+          if e.get("market_cap_usd") or e.get("entry_price") else []),
+        "",
         "<b>What this means:</b> a wallet with a record of early buys bought this young token shortly after it was created. Early wallets are often wrong too.",
         token_links(e.get("chain"), e.get("token_address")),
     ])[:4000]

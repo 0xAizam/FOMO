@@ -30,7 +30,7 @@ REPORT = {
 def test_inspection_message_is_escaped_and_complete():
     text = format_inspection(REPORT)
     assert "&lt;MOON&gt;" in text and "<MOON>" not in text
-    assert "Holders: <b>3349</b>" in text and "Bubblemap risk" in text
+    assert "👥 Holders: 3,349" in text and "Bubblemap risk" in text
     assert "received from" in text and "bought" in text and "gmgn.ai/sol/token/" in text
     assert len(text) < 4096
     assert "pool/LP" not in text  # pools are not listed as people

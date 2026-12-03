@@ -39,6 +39,7 @@ from app.services.stocks import (
     name_is_stock,
     parse_symbols,
 )
+from app.telegram.formatter import market_of
 
 LOGGER = logging.getLogger(__name__)
 
@@ -409,6 +410,8 @@ async def refresh_discovery(
                     + (f" | risk: {', '.join(row['flags'][:2])}" if row["flags"] else "")
                 ),
                 "usdValue": row.get("market_cap_usd"), "heat": row["heat"], "source": "discovery",
+                "market": market_of(row), "flags": list(row["flags"][:3]),
+                "details": {"heat": row["heat"], "reasons": list(row["reasons"][:4])},
                 "capturedAt": datetime.now(UTC).isoformat(),
             }
             created = await alert_service.create_provider_alert(
