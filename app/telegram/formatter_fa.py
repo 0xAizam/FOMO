@@ -15,6 +15,7 @@ from app.telegram.formatter import (
     _bar,
     _price,
     alert_points,
+    level_lines,
     market_lines,
     money,
     short,
@@ -124,6 +125,7 @@ def format_pick_message_fa(p: dict[str, Any], f: dict[str, Any] | None = None) -
              "<b>📍 برنامه</b>", f"ورود ≈ <code>{_price(p['entry_price'])}</code>",
              f"🎯 هدف ۱  <code>{_price(p['target1'])}</code>  <b>+{p['target1_pct'] * 100:.0f}٪</b>", f"🎯 هدف ۲  <code>{_price(p['target2'])}</code>  <b>+{p['target2_pct'] * 100:.0f}٪</b>",
              f"🛑 استاپ  <code>{_price(p['stop'])}</code>  <b>{p['stop_pct'] * 100:.0f}٪</b>", f"⏳ اعتبار {p['horizon_hours']} ساعت" + (f" · نسبت سود به ضرر ≈ {rr:.1f}" if rr else ""), "",
+             *level_lines(f.get("levels"), tr_levels, LEVEL_LABELS_FA),
              *market_lines({"market_cap_usd": f.get("market_cap_usd"), "liquidity_usd": f.get("liquidity_usd"), "holders": f.get("holders"),
                             "change_5m": f.get("change_5m"), "change_1h": f.get("change_1h")}, MARKET_LABELS_FA, "<b>📊 بازار هنگام ورود</b>"), "",
              "<b>✅ چرا انتخاب شد</b>", *_fa_why(f), ""]
@@ -301,3 +303,25 @@ def format_token_alert_fa(alert_type: str, payload: dict[str, Any]) -> str:
         lines += ["", f"<code>{escape(address)}</code>", token_links(chain, address)]
     lines.append("<i>فقط اطلاعات است، توصیه مالی نیست.</i>")
     return _l(*lines)[:4000]
+
+
+LEVEL_LABELS_FA = ("<b>🧭 این سطوح از کجا آمده‌اند</b>", "🛑 استاپ", "🎯 هدف ۱", "🎯 هدف ۲",
+                   "نمودار: {n} کندل ۵ دقیقه‌ای، میانگین دامنه هر کندل (ATR) {atr}٪")
+_LEVEL_RX = [(re.compile(a), b) for a, b in [
+    (r"^just under the support at ([\d.e+-]+) \(([+\-][\d.]+)%\), half an ATR below it", r"کمی زیر حمایت \1 (\2٪)، به اندازه نصف ATR پایین‌تر"),
+    (r"^no support 8-30% below the entry: the stop learned from earlier picks \((\d+)%\)", r"حمایتی ۸ تا ۳۰٪ زیر ورود نیست: استاپ یادگرفته‌شده از پیک‌های قبلی (\1٪)"),
+    (r"^([\d.]+)x this token's average candle range \(([\d.]+)%\): a closer stop would be hit by normal noise",
+     r"\1 برابر میانگین دامنه کندل این توکن (\2٪): استاپ نزدیک‌تر با نوسان عادی می‌خورد"),
+    (r" - capped at (\d+)%", r" - حداکثر \1٪"),
+    (r"^just under the resistance at ([\d.e+-]+): price turned down there (\d+)x in the last 24h", r"کمی زیر مقاومت \1: قیمت در ۲۴ ساعت گذشته \2 بار از آنجا برگشته"),
+    (r"^no resistance between \+10% and \+(\d+)%: the target learned from earlier picks \((\d+)%\)", r"مقاومتی بین +۱۰٪ و +\1٪ نیست: هدف یادگرفته‌شده از پیک‌های قبلی (\2٪)"),
+    (r"^just under the next resistance at ([\d.e+-]+) \((\d+)x\)", r"کمی زیر مقاومت بعدی \1 (\2 بار)"),
+    (r"^the target 2 learned from earlier picks \((\d+)%\): no nearer resistance in the data", r"هدف ۲ یادگرفته‌شده از پیک‌های قبلی (\1٪): مقاومت نزدیک‌تری در داده نیست"),
+    (r"^not enough candles to read this token's chart \((\d+)\): the levels learned from earlier picks", r"کندل کافی برای خواندن نمودار این توکن نیست (\1): سطوح یادگرفته‌شده از پیک‌های قبلی"),
+]]
+
+
+def tr_levels(text: str) -> str:
+    for rx, rep in _LEVEL_RX:
+        text = rx.sub(rep, text)
+    return text

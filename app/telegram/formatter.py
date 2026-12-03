@@ -488,6 +488,19 @@ def _n(value: Any) -> str:
         return "—"
 
 
+def level_lines(ev: dict[str, Any] | None, tr=lambda x: x, labels: tuple[str, ...] = (
+        "<b>🧭 WHY THESE LEVELS</b>", "🛑 Stop", "🎯 Target 1", "🎯 Target 2", "Chart: {n} five-minute candles, average range (ATR) {atr}% per candle")) -> list[str]:
+    """Where each level came from (support, resistance, volatility) - empty for picks made before levels carried evidence."""
+    if not ev:
+        return []
+    out = [labels[0]]
+    if ev.get("method") == "chart":
+        out.append("<i>" + escape(labels[4].format(n=ev.get("candles"), atr=ev.get("atr_pct"))) + "</i>")
+    out += [f"{labels[1]}: {escape(tr(str(ev.get('stop', ''))))}", f"{labels[2]}: {escape(tr(str(ev.get('target1', ''))))}",
+            f"{labels[3]}: {escape(tr(str(ev.get('target2', ''))))}", ""]
+    return out
+
+
 def format_pick_message(p: dict[str, Any], f: dict[str, Any] | None = None) -> str:
     """A new pick: the plan (entry, targets, stop), why it qualifies with the numbers, what is unknown, and how to treat it."""
     f = f or {}
@@ -501,6 +514,7 @@ def format_pick_message(p: dict[str, Any], f: dict[str, Any] | None = None) -> s
              f"🎯 Target 2  <code>{_price(p['target2'])}</code>  <b>+{p['target2_pct'] * 100:.0f}%</b>",
              f"🛑 Stop  <code>{_price(p['stop'])}</code>  <b>{p['stop_pct'] * 100:.0f}%</b>",
              f"⏳ Valid {p['horizon_hours']}h" + (f" · reward/risk ≈ {rr:.1f}" if rr else ""), "",
+             *level_lines(f.get("levels")),
              *market_lines({"market_cap_usd": f.get("market_cap_usd"), "liquidity_usd": f.get("liquidity_usd"), "holders": f.get("holders"),
                             "change_5m": f.get("change_5m"), "change_1h": f.get("change_1h")}, title="<b>📊 MARKET AT ENTRY</b>"), "",
              "<b>✅ WHY IT QUALIFIES</b>", *pick_why(f), ""]

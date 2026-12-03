@@ -129,11 +129,125 @@ def score_pick(f: dict[str, Any], model: dict[str, Any] | None = None) -> dict[s
     return {"score": round(score, 1), "known_share": round(known_share, 2), "contributions": contributions, "missing": missing}
 
 
-def plan_levels(entry: float, risk_score: float | None, model: dict[str, Any] | None = None) -> dict[str, float]:
-    """Target 1, target 2 and stop prices from the (learned) percentages; riskier tokens get a tighter stop."""
+def base_levels(model: dict[str, Any] | None, risk_score: float | None) -> tuple[float, float, float]:
+    """Target 1, target 2 and stop as fractions, learned from how earlier picks actually moved (``learn``)."""
     model = {**DEFAULT_MODEL, **(model or {})}
     stop = float(model["stop"]) * (0.8 if risk_score is not None and risk_score >= 45 else 1.0)
-    return {"target1": entry * (1 + float(model["target1"])), "target2": entry * (1 + float(model["target2"])), "stop": entry * (1 - stop)}
+    return float(model["target1"]), float(model["target2"]), stop
+
+
+def plan_levels(entry: float, risk_score: float | None, model: dict[str, Any] | None = None,
+                candles: list[dict[str, float]] | None = None) -> dict[str, Any]:
+    """Target 1, target 2 and stop for one token.
+
+    The starting point is measured, not chosen: the levels learned from how earlier picks moved. With enough candles the token's
+    own chart then moves each level to where this token's support, resistance and noise are (``evidence_levels``).
+    ``evidence`` says, per level, what it rests on; ``baseline`` keeps the learned levels so both can be judged on every pick."""
+    t1, t2, stop = base_levels(model, risk_score)
+    baseline = {"target1": entry * (1 + t1), "target2": entry * (1 + t2), "stop": entry * (1 - stop)}
+    chart = evidence_levels(entry, candles, (t1, t2, stop)) if candles else None
+    if chart:
+        return {**chart, "baseline": baseline}
+    why = f"not enough candles to read this token's chart ({len(candles or [])}): the levels learned from earlier picks"
+    return {**baseline, "baseline": baseline,
+            "evidence": {"method": "learned", "stop": why, "target1": why, "target2": why}}
+
+
+LEVEL_CANDLES = 24      # at least two hours of 5-minute candles before the chart is read
+SUPPORT_BAND = (0.08, 0.30)   # a support closer than 8% is inside memecoin noise, one further than 30% is no stop at all
+STOP_MAX = 0.35
+NOISE_ATR = 2.0         # a stop closer than this many average candle ranges is hit by ordinary noise
+RESISTANCE_FROM = 0.10  # a resistance nearer than +10% is not worth a trade's costs
+
+
+def atr_pct(candles: list[dict[str, float]], period: int = 14) -> float | None:
+    """Average true range of the last ``period`` candles as a share of the last close."""
+    if len(candles) < period + 1:
+        return None
+    trs = [max(c["h"] - c["l"], abs(c["h"] - p["c"]), abs(c["l"] - p["c"])) for p, c in zip(candles[-period - 1:-1], candles[-period:], strict=True)]
+    last = candles[-1]["c"]
+    return sum(trs) / len(trs) / last if last > 0 else None
+
+
+def swing_points(candles: list[dict[str, float]], k: int = 3) -> tuple[list[float], list[float]]:
+    """Swing highs / lows: a candle whose high (low) is the extreme of the k candles on each side - where price turned before."""
+    highs, lows = [], []
+    for i in range(k, len(candles) - k):
+        window = candles[i - k:i + k + 1]
+        if candles[i]["h"] >= max(c["h"] for c in window):
+            highs.append(candles[i]["h"])
+        if candles[i]["l"] <= min(c["l"] for c in window):
+            lows.append(candles[i]["l"])
+    return highs, lows
+
+
+def _zones(prices: list[float], width: float) -> list[dict[str, float]]:
+    """Merge nearby turning points into zones (price, touches): a level price turned at several times is stronger."""
+    zones: list[dict[str, float]] = []
+    for p in sorted(prices):
+        if zones and p <= zones[-1]["price"] * (1 + width):
+            z = zones[-1]
+            z["price"] = (z["price"] * z["touches"] + p) / (z["touches"] + 1)
+            z["touches"] += 1
+        else:
+            zones.append({"price": p, "touches": 1})
+    return zones
+
+
+def evidence_levels(entry: float, candles: list[dict[str, float]], base: tuple[float, float, float] = (0.25, 0.60, 0.18)) -> dict[str, Any] | None:
+    """The learned levels ``base`` (t1, t2, stop) adjusted to this token's own last 24h chart; None with too few candles.
+
+    * stop: just beyond the nearest support 8-30% below the entry (half an ATR past it); without such a support the learned stop.
+      Never inside 2x the token's average candle range (ATR) - a stop inside normal noise is hit by chance. At most 35%.
+    * target 1: just under the first resistance (swing-high zone or the 24h high) between +10% and 1.2x the learned target -
+      sellers showed up there before; without one in that range, the learned target.
+    * target 2: just under the next resistance up to +150%, else the learned target 2.
+    A replay of 22 stored signals with enough history gave the same hit rate as the learned levels alone (32%); the radar keeps
+    judging both on every pick (``baseline``) so the better one shows in its own results.
+    """
+    if entry <= 0 or len(candles) < LEVEL_CANDLES:
+        return None
+    atr = atr_pct(candles)
+    if not atr:
+        return None
+    t1, t2, stop = base
+    highs, lows = swing_points(candles)
+    recent_low = min(c["l"] for c in candles[-12:])                                       # the last hour
+    supports = sorted({p for p in lows + [recent_low] if p < entry}, reverse=True)
+    in_band = [p for p in supports if SUPPORT_BAND[0] <= 1 - p / entry <= SUPPORT_BAND[1]]
+    if in_band:
+        support = in_band[0]
+        stop = 1 - support / entry + 0.5 * atr
+        stop_basis = f"just under the support at {support:.8g} ({(support / entry - 1) * 100:+.1f}%), half an ATR below it"
+    else:
+        support = None
+        stop_basis = f"no support 8-30% below the entry: the stop learned from earlier picks ({stop * 100:.0f}%)"
+    if stop < NOISE_ATR * atr:
+        stop = NOISE_ATR * atr
+        stop_basis = f"{NOISE_ATR:g}x this token's average candle range ({stop * 100:.1f}%): a closer stop would be hit by normal noise"
+    if stop > STOP_MAX:
+        stop, stop_basis = STOP_MAX, stop_basis + f" - capped at {STOP_MAX * 100:.0f}%"
+
+    zones = [z for z in _zones(highs + [max(c["h"] for c in candles)], max(atr, 0.02)) if z["price"] > entry]
+    near = [z for z in zones if RESISTANCE_FROM <= z["price"] / entry - 1 <= t1 * 1.2]
+    if near:
+        t1 = near[0]["price"] / entry - 1 - 0.25 * atr
+        t1_basis = f"just under the resistance at {near[0]['price']:.8g}: price turned down there {int(near[0]['touches'])}x in the last 24h"
+    else:
+        t1_basis = f"no resistance between +10% and +{base[0] * 120:.0f}%: the target learned from earlier picks ({t1 * 100:.0f}%)"
+    far = [z for z in zones if t1 + 0.10 <= z["price"] / entry - 1 - 0.25 * atr <= 1.5]
+    if far and far[0]["price"] / entry - 1 - 0.25 * atr < t2:
+        t2 = far[0]["price"] / entry - 1 - 0.25 * atr
+        t2_basis = f"just under the next resistance at {far[0]['price']:.8g} ({int(far[0]['touches'])}x)"
+    else:
+        t2_basis = f"the target 2 learned from earlier picks ({t2 * 100:.0f}%): no nearer resistance in the data"
+    t2 = max(t2, t1 + 0.10)
+    return {
+        "target1": entry * (1 + t1), "target2": entry * (1 + t2), "stop": entry * (1 - stop),
+        "evidence": {"method": "chart", "candles": len(candles), "atr_pct": round(atr * 100, 2),
+                     "support": support, "resistances": [round(z["price"], 12) for z in zones[:4]],
+                     "stop": stop_basis, "target1": t1_basis, "target2": t2_basis, "reward_risk": round(t1 / stop, 2) if stop else None},
+    }
 
 
 def evaluate_pick(entry_ts: float, levels: dict[str, float], entry: float, candles: list[dict[str, float]], now: float, resolution: int,

@@ -335,3 +335,51 @@ def test_a_pick_without_any_price_data_closes_as_nodata_after_its_horizon(env):
 
     early, late, pick = env.run(run)
     assert early["closed"] == 0 and late["closed"] == 1 and pick.result == "nodata" and late["requests"] == 0
+
+
+def _chart(path, spread=0.01):
+    """5-minute candles following ``path`` (closes), each with a small high/low range."""
+    out, prev = [], path[0]
+    for i, close in enumerate(path):
+        out.append({"t": 1_000_000 + i * 300, "o": prev, "h": max(prev, close) * (1 + spread), "l": min(prev, close) * (1 - spread), "c": close, "v": 1})
+        prev = close
+    return out
+
+
+# rises to ~1.20 twice (resistance), dips to ~0.88 twice (support), now at 1.00
+RANGE = [1.0, 1.08, 1.15, 1.2, 1.12, 1.04, 0.96, 0.9, 0.88, 0.93, 1.0, 1.1, 1.18, 1.2, 1.1, 1.0, 0.92, 0.88, 0.9, 0.95, 0.98, 1.0, 0.99, 1.0,
+         1.01, 1.0, 0.99, 1.0]
+
+
+def test_levels_start_from_the_learned_ones_and_move_to_this_tokens_support_and_resistance():
+    lv = pk.plan_levels(1.0, 10, None, _chart(RANGE))
+    ev = lv["evidence"]
+    assert ev["method"] == "chart" and "support" in ev["stop"] and "resistance" in ev["target1"]
+    assert 0.83 < lv["stop"] < 0.88                                  # just under the ~0.87 support, not the learned 18%
+    assert 1.15 < lv["target1"] < 1.21                               # just under the ~1.21 zone where price turned down twice
+    assert lv["target2"] >= lv["target1"] + 0.1
+    assert lv["baseline"] == pytest.approx({"target1": 1.25, "target2": 1.6, "stop": 0.82})
+
+
+def test_no_support_or_resistance_keeps_the_learned_levels_and_a_stop_is_never_inside_noise():
+    flat = pk.plan_levels(1.0, 10, None, _chart([1.0] * 30, spread=0.005))
+    assert flat["target1"] == pytest.approx(1.25) and flat["stop"] == pytest.approx(0.82) and "learned" in flat["evidence"]["stop"]
+    wild = pk.plan_levels(1.0, 10, None, _chart([1.0 + (0.1 if i % 2 else -0.1) for i in range(30)] + [1.0], spread=0.03))
+    assert 1 - wild["stop"] >= 2 * wild["evidence"]["atr_pct"] / 100 - 1e-9 or 1 - wild["stop"] == pytest.approx(pk.STOP_MAX)
+    few = pk.plan_levels(1.0, 10, None, _chart([1.0] * 5))
+    assert few["evidence"]["method"] == "learned" and few["target1"] == pytest.approx(1.25)
+
+
+def test_the_learned_levels_take_over_only_when_they_won_more_often_on_our_own_picks():
+    from app.services.picks import LEVELS_MIN_PICKS, compare_levels
+
+    class P:
+        def __init__(self, win, base_win):
+            self.win, self.realised_return = win, 0.2 if win else -0.2
+            self.features = {"baseline_win": base_win, "baseline_return": 0.2 if base_win else -0.2}
+    few = compare_levels([P(False, True)] * 5)
+    assert few["method"] == "chart" and few["picks"] == 5                       # too few to decide
+    worse = compare_levels([P(False, True)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
+    assert worse["method"] == "learned" and worse["learned_win_rate"] > worse["chart_win_rate"]
+    better = compare_levels([P(True, False)] * 8 + [P(True, True)] * (LEVELS_MIN_PICKS - 8))
+    assert better["method"] == "chart"

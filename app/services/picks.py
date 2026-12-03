@@ -29,6 +29,8 @@ from app.services.wallet_intel import _aware, _dec
 
 LOGGER = logging.getLogger(__name__)
 MODEL_KEY = "pick_model"
+LEVELS_KEY = "pick_levels_method"   # which way of setting targets / stop won on our own closed picks
+LEVELS_MIN_PICKS = 20               # closed picks with both results before the radar switches method
 HOT_KEY = "hot_tokens"
 MAX_OPEN = 12
 MAX_NEW_PER_PASS = 3
@@ -158,7 +160,16 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
         if scored["score"] < float(model["min_score"]):
             stats["below_score"] += 1
             continue
-        levels = pk.plan_levels(f["entry_price"], f.get("risk_score"), model)
+        candles = None
+        if client is not None and f["chain"] in settings.gmgn_chain_list and await levels_method(session) == "chart":
+            try:   # the token's own last 24h of 5-minute candles: support, resistance and volatility for the levels
+                candles = normalize_candles(await client.market_kline(f["chain"], f["token_address"], "5m",
+                                                                      since=int((now - timedelta(hours=24)).timestamp()), until=int(now.timestamp())))
+            except GmgnProviderError as exc:
+                LOGGER.debug("pick candles unavailable: %s", exc)
+        levels = pk.plan_levels(f["entry_price"], f.get("risk_score"), model, candles)
+        f["levels"] = levels["evidence"]
+        f["baseline_levels"] = levels["baseline"]   # the learned levels, judged in the background on the same candles
         f["_missing"] = scored["missing"]
         pick = Pick(
             chain=f["chain"], token_address=f["token_address"], token_symbol=f.get("symbol"), created_at=now, score=_dec(scored["score"]),
@@ -185,8 +196,11 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
     """Check open picks against candles; closes the ones whose target, stop or horizon was reached and writes a lesson for each loss."""
     now = now or datetime.now(UTC)
     picks = (await session.scalars(select(Pick).where(Pick.status == "open").order_by(Pick.created_at))).all()
+    # closed picks whose learned-levels comparison is still running (within their horizon)
+    shadow = [p for p in (await session.scalars(select(Pick).where(
+        Pick.status == "closed", Pick.created_at >= now - timedelta(hours=pk.HORIZON_HOURS + 12)))).all() if needs_baseline(p)]
     by_token: dict[tuple[str, str], list[Pick]] = defaultdict(list)
-    for p in picks:
+    for p in [*picks, *shadow]:
         if _aware(p.created_at) + timedelta(minutes=10) <= now:
             by_token[(p.chain, p.token_address)].append(p)
     requests = closed = 0
@@ -213,7 +227,9 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
                     just_closed.append(p)
             continue
         for p in group:
-            if apply_evaluation(p, candles, seconds, now):
+            if p.status == "closed":
+                judge_baseline(p, candles, seconds, now)
+            elif apply_evaluation(p, candles, seconds, now):
                 closed += 1
                 just_closed.append(p)
     await session.commit()
@@ -241,10 +257,28 @@ def apply_evaluation(p: Pick, candles: list[dict[str, float]], resolution: int, 
     p.win = pk.is_win(out["result"], out.get("expired_win"))
     r = pk.realised_return(out["result"], entry, levels, out["final_price"])
     p.realised_return = _dec(r) if r is not None else None
+    judge_baseline(p, candles, resolution, now)
     if p.win is False:
         hours = (_aware(p.closed_at) - created).total_seconds() / 3600
         p.lesson = pk.lesson(p.features or {}, out, entry, hours)
     return True
+
+
+def needs_baseline(p: Pick) -> bool:
+    f = p.features or {}
+    return bool(f.get("baseline_levels")) and (f.get("levels") or {}).get("method") == "chart" and "baseline_win" not in f
+
+
+def judge_baseline(p: Pick, candles: list[dict[str, float]], resolution: int, now: datetime) -> None:
+    """The same pick judged with the learned levels on the same candles: over many picks this shows which way of setting
+    levels wins more often. It may finish later than the pick itself; it is then judged again on later passes."""
+    if not needs_baseline(p):
+        return
+    entry, base = float(p.entry_price), p.features["baseline_levels"]
+    b = pk.evaluate_pick(_aware(p.created_at).timestamp(), base, entry, candles, now.timestamp(), resolution, p.horizon_hours)
+    if b["status"] == "closed":
+        p.features = {**p.features, "baseline_result": b["result"], "baseline_win": pk.is_win(b["result"], b.get("expired_win")),
+                      "baseline_return": pk.realised_return(b["result"], entry, base, b["final_price"])}
 
 
 async def relearn(session: AsyncSession, now: datetime | None = None) -> dict[str, Any]:
@@ -259,7 +293,32 @@ async def relearn(session: AsyncSession, now: datetime | None = None) -> dict[st
     model = pk.learn(items, await get_model(session))
     model["learned_at"] = (now or datetime.now(UTC)).isoformat()
     await save_snapshot(session, MODEL_KEY, model)
+    await save_snapshot(session, LEVELS_KEY, compare_levels(closed))
     return model
+
+
+def compare_levels(closed: list[Pick]) -> dict[str, Any]:
+    """Chart-adjusted levels vs the learned levels on the SAME closed picks. Win rate decides (it is what matters most here),
+    the average return breaks a tie; until LEVELS_MIN_PICKS picks have both results the chart method stays."""
+    both = [p for p in closed if (p.features or {}).get("baseline_win") is not None and p.win is not None]
+    n = len(both)
+    out: dict[str, Any] = {"method": "chart", "picks": n}
+    if not n:
+        return {**out, "note": "no closed pick with both results yet"}
+    cw, bw = sum(1 for p in both if p.win), sum(1 for p in both if p.features["baseline_win"])
+    cr = sum(float(p.realised_return or 0) for p in both) / n
+    br = sum(float(p.features.get("baseline_return") or 0) for p in both) / n
+    out.update(chart_win_rate=round(cw / n, 3), learned_win_rate=round(bw / n, 3), chart_avg_return=round(cr, 4), learned_avg_return=round(br, 4))
+    if n >= LEVELS_MIN_PICKS and (bw > cw or (bw == cw and br > cr)):
+        out["method"] = "learned"
+    out["note"] = (f"after {n} picks the {'learned' if out['method'] == 'learned' else 'chart-adjusted'} levels did better" if n >= LEVELS_MIN_PICKS
+                   else f"{n}/{LEVELS_MIN_PICKS} picks judged both ways; the chart-adjusted levels stay until then")
+    return out
+
+
+async def levels_method(session: AsyncSession) -> str:
+    stored, _ = await load_snapshot(session, LEVELS_KEY)
+    return (stored or {}).get("method", "chart")
 
 
 async def _announce(notifier: Any, picks: list[Pick], kind: str) -> None:
@@ -318,6 +377,7 @@ async def track_record(session: AsyncSession) -> dict[str, Any]:
         "total_return_one_unit_each": round(sum(rets), 4) if rets else None, "by_result": {r: sum(1 for p in rows if p.result == r) for r in ("target2", "target1", "stopped", "expired", "nodata")},
         "by_score": {k: {"n": len(v), "win_rate": round(sum(v) / len(v), 3)} for k, v in sorted(buckets.items())},
         "model": {k: model.get(k) for k in ("version", "min_score", "target1", "target2", "stop", "weights", "lessons", "note", "learned_at")},
+        "levels": (await load_snapshot(session, LEVELS_KEY))[0] or {"method": "chart", "picks": 0},
         "note": ("Small samples say little." if n < 30 else "") + " Returns assume exits exactly at target/stop with a 3% round-trip cost; real slippage on thin tokens is worse. Not financial advice.",
     }
 
