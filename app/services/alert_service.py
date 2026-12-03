@@ -29,7 +29,7 @@ class AlertService:
         existing = await session.scalar(select(Alert).where(Alert.event_key == key))
         if existing:
             return None
-        alert = Alert(trader_id=trader_id, alert_type=alert_type, event_key=key, payload=payload)
+        alert = Alert(trader_id=trader_id, alert_type=alert_type, event_key=key, payload=dict(payload))   # a copy: filling the market later is a real change
         session.add(alert)
         await session.flush()
         await session.commit()  # release the write lock before any network call (Telegram)
@@ -39,7 +39,7 @@ class AlertService:
                 if getattr(self.notifier, "supports_buttons", False) and payload.get("address") and payload.get("chain"):
                     extra["token"] = (payload["chain"], payload["address"])      # Check / Holders / Trades / chart buttons
                 await self._fill_market(session, payload)
-                alert.payload = dict(payload)   # keep the market figures that were sent (a new dict so the change is saved)
+                alert.payload = dict(payload)   # keep the market figures that were sent
                 if "fa" in inspect.signature(self.notifier.send).parameters:              # Persian copy for chats set to /lang fa
                     extra["fa"] = format_token_alert_fa(alert_type, payload)
                 if await self.notifier.send(format_token_alert(alert_type, payload), html=True, **extra):

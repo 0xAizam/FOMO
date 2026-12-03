@@ -1,7 +1,7 @@
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.database.models import Base
+from app.database.models import Alert, Base
 from app.services.alert_service import AlertService
 
 
@@ -86,4 +86,8 @@ async def test_alert_without_a_stored_market_cap_gets_the_live_one(session, monk
                "market": {"price_usd": 0.0001278}}
     await AlertService(notifier=notifier).create_provider_alert(session, payload, event_id="sm1")
     message = notifier.sent[0][0]
+    await session.commit()
+    stored = (await session.scalars(__import__("sqlalchemy").select(Alert))).all()[-1]
+    await session.refresh(stored)
+    assert stored.payload["market"]["market_cap_usd"] == 146_496          # what was sent is what is stored
     assert "💰 Market cap: <b>$146" in message and "💵 Price: <code>$0.0001543" in message and "⏱ 5 min" in message
