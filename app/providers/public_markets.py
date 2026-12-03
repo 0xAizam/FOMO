@@ -219,6 +219,19 @@ class PublicMarkets:
                         "symbol": base.get("symbol"), "name": base.get("name"), "liquidity_usd": liquidity}
         return best
 
+    async def market_snapshot(self, chain: str, address: str) -> dict[str, Any] | None:
+        """Market cap, price, liquidity, volume and price changes of one token right now: DexScreener's deepest pair,
+        GeckoTerminal's deepest pool when DexScreener has nothing. None when neither knows the token."""
+        dex_chain = DEXSCREENER_CHAINS.get(chain)
+        if dex_chain:
+            pairs = await self._get(f"{DEXSCREENER_BASE}/tokens/v1/{dex_chain}/{address}")
+            rows = [r for pair in (pairs if isinstance(pairs, list) else [])
+                    if (r := parse_dexscreener_pair(chain, pair)) and str(r["address"]).lower() == address.lower()]
+            if rows:
+                return max(rows, key=lambda r: r.get("liquidity_usd") or 0)
+        pools = await self.gecko_token_pools(chain, address) if chain in GECKO_NETWORKS else None
+        return max(pools, key=lambda r: r.get("liquidity_usd") or 0) if pools else None
+
     async def _find_token_gecko(self, address: str) -> dict[str, Any] | None:
         """Failover identification through GeckoTerminal's pool search (same result shape as DexScreener's)."""
         payload = await self._get(f"{GECKO_BASE}/search/pools", query=address)

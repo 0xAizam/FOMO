@@ -58,3 +58,13 @@ def _fresh_rate_limiters():
     accounts_api.LOGIN_LIMITER.reset()
     accounts_api.REGISTER_LIMITER.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_live_market_lookup(monkeypatch):
+    """Alerts fill a missing market cap from DexScreener / GeckoTerminal; tests stay offline."""
+    from app.services.alert_service import AlertService
+
+    async def offline(chain, address):
+        return {}
+    monkeypatch.setattr(AlertService, "_live_market", staticmethod(offline))

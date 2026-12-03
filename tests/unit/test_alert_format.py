@@ -74,3 +74,16 @@ def test_alert_shows_market_cap_and_one_metric_per_line():
 def test_price_text_keeps_tiny_prices_readable():
     from app.telegram.formatter import price_text
     assert price_text(0.00001234) == "$0.00001234" and price_text(2.5) == "$2.5" and price_text(None) == "—"
+
+
+async def test_alert_without_a_stored_market_cap_gets_the_live_one(session, monkeypatch):
+    async def live(chain, address):
+        return {"market_cap_usd": 146_496, "price_usd": 0.0001543, "liquidity_usd": 32_437, "change_5m": 12.6, "change_1h": 69.3}
+    monkeypatch.setattr(AlertService, "_live_market", staticmethod(live))
+    notifier = FakeNotifier()
+    payload = {"type": "GMGN_SMART_MONEY", "chain": "sol", "address": "Imp1111111111111111111111111111111111111pump", "symbol": "Impeach",
+               "text": "Smart money cluster", "details": {"smart_buyers": 4, "kol_buyers": 0, "buy_usd": 524, "span_minutes": 4.4, "level": "strong"},
+               "market": {"price_usd": 0.0001278}}
+    await AlertService(notifier=notifier).create_provider_alert(session, payload, event_id="sm1")
+    message = notifier.sent[0][0]
+    assert "💰 Market cap: <b>$146" in message and "💵 Price: <code>$0.0001543" in message and "⏱ 5 min" in message

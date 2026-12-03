@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 from datetime import UTC, datetime
 
@@ -65,15 +66,33 @@ class AlertService:
 
             rows, _ = await load_snapshot(session, "hot_tokens")
         except Exception:
-            return
+            rows = []
         addr = str(payload["address"]).lower()
         row = next((r for r in rows or [] if str(r.get("address", "")).lower() == addr and r.get("chain") == payload.get("chain")), None)
+        market = dict(payload.get("market") or {})
         if row:
-            market = dict(payload.get("market") or {})
             for key in MARKET_KEYS:
                 if market.get(key) is None and row.get(key) is not None:
                     market[key] = row[key]
-            payload["market"] = market
+        if market.get("market_cap_usd") is None and payload.get("chain"):
+            live = await AlertService._live_market(payload["chain"], payload["address"])
+            for key in MARKET_KEYS:   # the live figures are newer than anything stored with the alert
+                if live.get(key) is not None:
+                    market[key] = live[key]
+        payload["market"] = market
+
+    @staticmethod
+    async def _live_market(chain: str, address: str) -> dict:
+        """The token's market right now from DexScreener / GeckoTerminal (free, no GMGN quota); {} on any failure."""
+        from app.providers.public_markets import PublicMarkets
+
+        public = PublicMarkets(timeout_seconds=8)
+        try:
+            return await asyncio.wait_for(public.market_snapshot(chain, address), 12) or {}
+        except Exception:
+            return {}
+        finally:
+            await public.aclose()
 
     async def evaluate_score(self, session: AsyncSession, trader_id: int, score, previous, username: str | None, rank: int | None, threshold: float = 75, confidence_threshold: float = 70) -> Alert | None:
         if score.score is None or score.confidence < confidence_threshold:
