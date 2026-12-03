@@ -342,11 +342,31 @@ async def load_snapshot(session: AsyncSession, key: str) -> tuple[Any, datetime 
     return row.payload, updated
 
 
+def _note_supply(book: dict, chain: str, row: dict[str, Any]) -> None:
+    """GMGN's trade rows carry the token's total supply: with the newest trade price that is the market cap, at no extra request."""
+    token = row.get("base_token") if isinstance(row.get("base_token"), dict) else {}
+    supply, price, ts = _to_float(token.get("total_supply")), _to_float(row.get("price_usd")), _to_float(row.get("timestamp"))
+    if not supply or not price or ts is None:
+        return
+    key = (chain, str(row.get("base_address") or "").lower())
+    if key not in book or ts > book[key][2]:
+        book[key] = (supply, price, ts)
+
+
+def _cluster_market(book: dict, row: dict[str, Any]) -> dict[str, Any]:
+    seen = book.get((row["chain"], str(row["address"]).lower()))
+    if seen:
+        supply, price, _ = seen
+        return {"price_usd": price, "market_cap_usd": round(supply * price, 2)}
+    return {"price_usd": row["avg_buy_price_usd"]} if row.get("avg_buy_price_usd") else {}
+
+
 async def refresh_smart_money(
     session: AsyncSession, settings: Settings, client: GmgnClient, alert_service: AlertService | None = None,
 ) -> dict[str, int]:
     """Pull smart-money + KOL trades for every chain, store them, raise cluster alerts."""
     fetched = added = alerts = errors = 0
+    supply_price: dict[tuple[str, str], tuple[float, float, float]] = {}   # (chain, token) -> (total supply, latest price, its time)
     for chain in settings.gmgn_chain_list:
         batch: list[dict[str, Any]] = []
         for kind in ("smartmoney", "kol"):
@@ -361,6 +381,7 @@ async def refresh_smart_money(
                 trade = normalize_trade(chain, kind, row)
                 if trade:
                     batch.append(trade)
+                    _note_supply(supply_price, chain, row)
         added += await ingest_trades(session, batch)
         await session.commit()
 
@@ -398,7 +419,7 @@ async def refresh_smart_money(
                 ),
                 "usdValue": row["buy_usd"], "source": "gmgn",
                 "details": {k: row.get(k) for k in ("smart_buyers", "kol_buyers", "buy_usd", "span_minutes", "level")},
-                "market": {"price_usd": row.get("avg_buy_price_usd")} if row.get("avg_buy_price_usd") else {},
+                "market": _cluster_market(supply_price, row),
                 "capturedAt": datetime.now(UTC).isoformat(),
             }
             created = await alert_service.create_provider_alert(

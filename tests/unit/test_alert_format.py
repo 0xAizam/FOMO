@@ -91,3 +91,14 @@ async def test_alert_without_a_stored_market_cap_gets_the_live_one(session, monk
     await session.refresh(stored)
     assert stored.payload["market"]["market_cap_usd"] == 146_496          # what was sent is what is stored
     assert "💰 Market cap: <b>$146" in message and "💵 Price: <code>$0.0001543" in message and "⏱ 5 min" in message
+
+
+def test_smart_money_cluster_market_cap_comes_from_gmgn_supply_and_the_newest_price():
+    from app.services.smart_money import _cluster_market, _note_supply
+    book: dict = {}
+    supply = {"total_supply": "1000000000"}
+    _note_supply(book, "sol", {"base_address": "Tok", "price_usd": 0.0002, "timestamp": 20, "base_token": supply})
+    _note_supply(book, "sol", {"base_address": "Tok", "price_usd": 0.0001, "timestamp": 10, "base_token": supply})   # older: ignored
+    _note_supply(book, "sol", {"base_address": "Bad", "price_usd": 0.1, "timestamp": 30, "base_token": {}})          # no supply: nothing
+    assert _cluster_market(book, {"chain": "sol", "address": "Tok"}) == {"price_usd": 0.0002, "market_cap_usd": 200_000}
+    assert _cluster_market(book, {"chain": "sol", "address": "Bad", "avg_buy_price_usd": 0.1}) == {"price_usd": 0.1}
