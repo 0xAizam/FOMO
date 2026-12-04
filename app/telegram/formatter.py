@@ -87,7 +87,7 @@ MARKET_LABELS = {"market_cap": "💰 Market cap", "price": "💵 Price", "liquid
                  "holders": "👥 Holders", "5m": "⏱ 5 min", "1h": "🕐 1 hour", "6h": "🕕 6 hours", "24h": "📅 24 hours"}
 
 
-def market_lines(m: dict[str, Any] | None, labels: dict[str, str] | None = None, title: str = "📊 <b>MARKET</b>") -> list[str]:
+def market_lines(m: dict[str, Any] | None, labels: dict[str, str] | None = None, title: str = "📊 <b>MARKET</b>", social: str = "") -> list[str]:
     """One fact per line - market cap, price, liquidity, volume, holders, then each price change on its own line.
     Lines without data are left out; nothing is printed when nothing is known."""
     m = m or {}
@@ -97,6 +97,8 @@ def market_lines(m: dict[str, Any] | None, labels: dict[str, str] | None = None,
         out.append(f"{labels['market_cap']}: <b>{money(m['market_cap_usd'])}</b>")
     if _f(m.get("price_usd")):
         out.append(f"{labels['price']}: <code>{price_text(m['price_usd'])}</code>")
+    if social and out:
+        out.append(social)   # the token's X / website / Telegram sit right under the price
     if _f(m.get("liquidity_usd")):
         out.append(f"{labels['liquidity']}: {money(m['liquidity_usd'])}")
     if _f(m.get("volume_usd")):
@@ -118,6 +120,15 @@ def social_line(links: dict[str, str] | None, labels: tuple[str, str, str] = ("X
     links = links or {}
     parts = [f'<a href="{escape(links[k], quote=True)}">{label}</a>' for k, label in zip(("x", "website", "telegram"), labels, strict=True) if links.get(k)]
     return "🔗 " + " · ".join(parts) if parts else ""
+
+
+def token_social(chain: str | None, address: str | None, extra: dict[str, str] | None = None) -> str:
+    """The 🔗 X · Website · Telegram line of a token from the cache (empty when it lists none)."""
+    if not address:
+        return ""
+    from app.services.token_socials import cached
+
+    return social_line({**cached(chain or "sol", address), **(extra or {})})
 
 
 def token_links(chain: str | None, address: str | None, extra: dict[str, str] | None = None, socials: bool = True) -> str:
@@ -150,7 +161,7 @@ def format_hot_token(index: int, row: dict[str, Any]) -> str:
     lines = [
         f"<b>{index}. {token_name(row)}</b>  🔥 <b>{float(row.get('heat') or 0):.0f}</b>  "
         f"<i>{escape(str(row.get('chain') or ''))}</i>",
-        *market_lines(row, title=""),
+        *market_lines(row, title="", social=token_social(row.get("chain"), row.get("address"))),
     ]
     lines = [x for x in lines if x != ""]
     sm = row.get("smart_money")
@@ -165,7 +176,7 @@ def format_hot_token(index: int, row: dict[str, Any]) -> str:
         lines.append("⚠️ " + escape("; ".join(row["flags"][:3])))
     if row.get("address"):
         lines.append(f"<code>{escape(row['address'])}</code>")
-        lines.append(token_links(row.get("chain"), row["address"]))
+        lines.append(token_links(row.get("chain"), row["address"], socials=False))
     return "\n".join(lines)
 
 
@@ -282,7 +293,7 @@ def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
     lines = [head, DIVIDER, "📌 <b>WHAT HAPPENED</b>", *[f"• {escape(x)}" for x in alert_points(alert_type, payload)]]
     warn = payload.get("flags") or []
     lines += [f"⚠️ {escape(str(w))}" for w in warn[:3]]
-    market = market_lines(payload.get("market"))
+    market = market_lines(payload.get("market"), social=token_social(chain, address))
     if market:
         lines += ["", *market]
     elif value_label and payload.get("usdValue") is not None:
@@ -290,7 +301,7 @@ def format_token_alert(alert_type: str, payload: dict[str, Any]) -> str:
     lines += ["", f"💡 <b>What this means:</b> {escape(meaning)}"]
     if address:
         lines.append(f"🔎 <b>Check first:</b> /check <code>{escape(address)}</code> (safety and holders) · /trades (real buys and sells) · /chart")
-        lines += ["", f"<code>{escape(address)}</code>", token_links(chain, address)]
+        lines += ["", f"<code>{escape(address)}</code>", token_links(chain, address, socials=not market)]
     lines.append("<i>Information only, not financial advice.</i>")
     return "\n".join(lines)[:4000]
 
@@ -528,7 +539,7 @@ def format_pick_message(p: dict[str, Any], f: dict[str, Any] | None = None) -> s
     name = escape(str(p.get("symbol") or short(p["token_address"])))
     lines = [f"⭐ <b>RADAR PICK</b> · <b>{name}</b> {CHAIN_EMOJI.get(p['chain'], '')}<i>{escape(p['chain'])}</i>", DIVIDER,
              f"<b>Score {p['score']:.0f}/100</b>  {_bar(p['score'])}", "",
-             "<b>📍 THE PLAN</b>", f"Entry ≈ <code>{_price(e)}</code>",
+             "<b>📍 THE PLAN</b>", f"Entry ≈ <code>{_price(e)}</code>", *[x for x in [token_social(p["chain"], p["token_address"])] if x],
              f"🎯 Target 1  <code>{_price(p['target1'])}</code>  <b>+{p['target1_pct'] * 100:.0f}%</b>",
              f"🎯 Target 2  <code>{_price(p['target2'])}</code>  <b>+{p['target2_pct'] * 100:.0f}%</b>",
              f"🛑 Stop  <code>{_price(p['stop'])}</code>  <b>{p['stop_pct'] * 100:.0f}%</b>",
@@ -553,7 +564,7 @@ def format_pick_message(p: dict[str, Any], f: dict[str, Any] | None = None) -> s
               "• The stop is the exit plan: if price touches it, the idea was wrong.",
               "• Targets are statistical, learned from earlier picks - not a promise.",
               f"• Model v{p.get('model_version', 0)}: the radar checks this pick with real candles and reports the result here.", "",
-              f"<code>{escape(p['token_address'])}</code>", token_links(p["chain"], p["token_address"]), "<i>Information only, not financial advice. Check it yourself.</i>"]
+              f"<code>{escape(p['token_address'])}</code>", token_links(p["chain"], p["token_address"], socials=False), "<i>Information only, not financial advice. Check it yourself.</i>"]
     return "\n".join(lines)[:4000]
 
 
@@ -687,7 +698,8 @@ def format_inspection(report: dict[str, Any]) -> str:
         f"<b>{escape(verdict['label'])}</b>", DIVIDER,
         *market_lines({"market_cap_usd": report.get("market_cap_usd"), "price_usd": report.get("price_usd"), "liquidity_usd": report.get("liquidity_usd"),
                        "volume_usd": report.get("volume_24h_usd"), "holders": report.get("holder_count"),
-                       "change_5m": (report.get("change") or {}).get("5m"), "change_1h": (report.get("change") or {}).get("1h")}),
+                       "change_5m": (report.get("change") or {}).get("5m"), "change_1h": (report.get("change") or {}).get("1h")},
+                      social=token_social(chain, report.get("address"), _report_links(report))),
         "",
     ]
     if verdict["reasons"]:
@@ -716,7 +728,7 @@ def format_inspection(report: dict[str, Any]) -> str:
             lines.append(f"{node['rank']}. <code>{escape(short(node['address']))}</code> {node['pct']:.1%} — {origin}{roles}")
     if report.get("address"):
         lines.append(f"<code>{escape(report['address'])}</code>")
-        lines.append(token_links(chain, report["address"], _report_links(report)))
+        lines.append(token_links(chain, report["address"], socials=False))
     return "\n".join(lines)[:4000]
 
 
@@ -732,13 +744,14 @@ def format_signal_alert(s: dict[str, Any]) -> str:
     ]
     reasons = [str(r) for r in (s.get("reasons") or [])][:4]
     lines += [f"• {escape(r)}" for r in reasons]
-    market = market_lines({"market_cap_usd": s.get("market_cap_usd"), "price_usd": entry, "liquidity_usd": s.get("liquidity_usd")})
+    market = market_lines({"market_cap_usd": s.get("market_cap_usd"), "price_usd": entry, "liquidity_usd": s.get("liquidity_usd")},
+                          social=token_social(s.get("chain"), s.get("token_address")))
     lines += ["", *market] if market else ["", "💵 Reference price: unknown"]
     lines.append("")
     lines.append("<b>What this means:</b> several smart wallets that do NOT share a funder bought this token and the combined score reached your threshold. "
                  "It is a consensus, not a prediction.")
     lines.append(f"<b>Check first:</b> /check <code>{escape(str(s.get('token_address')))}</code> · /trades")
-    lines.append(token_links(s.get("chain"), s.get("token_address")))
+    lines.append(token_links(s.get("chain"), s.get("token_address"), socials=not market))
     lines.append("<i>Information only, not financial advice.</i>")
     return "\n".join(lines)[:4000]
 
@@ -752,9 +765,10 @@ def format_early_entry_alert(e: dict[str, Any]) -> str:
         f"👛 Wallet: <code>{escape(short(e.get('wallet')))}</code>",
         f"⏱ Bought: {when} after the token was created",
         f"🎯 Early-entry score: <b>{float(e.get('score') or 0):.0f}</b>",
-        *([""] + market_lines({"market_cap_usd": e.get("market_cap_usd"), "price_usd": e.get("entry_price"), "liquidity_usd": e.get("liquidity_usd")})
+        *([""] + market_lines({"market_cap_usd": e.get("market_cap_usd"), "price_usd": e.get("entry_price"), "liquidity_usd": e.get("liquidity_usd")},
+                                 social=token_social(e.get("chain"), e.get("token_address")))
           if e.get("market_cap_usd") or e.get("entry_price") else []),
         "",
         "<b>What this means:</b> a wallet with a record of early buys bought this young token shortly after it was created. Early wallets are often wrong too.",
-        token_links(e.get("chain"), e.get("token_address")),
+        token_links(e.get("chain"), e.get("token_address"), socials=not (e.get("market_cap_usd") or e.get("entry_price"))),
     ])[:4000]

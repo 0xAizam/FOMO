@@ -20,6 +20,7 @@ from app.telegram.formatter import (
     money,
     short,
     token_links,
+    token_social,
 )
 
 RLM = "‏"
@@ -122,7 +123,7 @@ def format_pick_message_fa(p: dict[str, Any], f: dict[str, Any] | None = None) -
     name = escape(str(p.get("symbol") or short(p["token_address"])))
     rr = abs(p["target1_pct"] / p["stop_pct"]) if p.get("stop_pct") else None
     lines = [f"⭐ <b>پیک رادار</b> · <b>{name}</b> {CHAIN_EMOJI.get(p['chain'], '')}<i>{escape(p['chain'])}</i>", DIVIDER, f"<b>امتیاز {p['score']:.0f} از ۱۰۰</b>  {_bar(p['score'])}", "",
-             "<b>📍 برنامه</b>", f"ورود ≈ <code>{_price(p['entry_price'])}</code>",
+             "<b>📍 برنامه</b>", f"ورود ≈ <code>{_price(p['entry_price'])}</code>", *[x for x in [token_social(p["chain"], p["token_address"])] if x],
              f"🎯 هدف ۱  <code>{_price(p['target1'])}</code>  <b>+{p['target1_pct'] * 100:.0f}٪</b>", f"🎯 هدف ۲  <code>{_price(p['target2'])}</code>  <b>+{p['target2_pct'] * 100:.0f}٪</b>",
              f"🛑 استاپ  <code>{_price(p['stop'])}</code>  <b>{p['stop_pct'] * 100:.0f}٪</b>", f"⏳ اعتبار {p['horizon_hours']} ساعت" + (f" · نسبت سود به ضرر ≈ {rr:.1f}" if rr else ""), "",
              *level_lines(f.get("levels"), tr_levels, LEVEL_LABELS_FA),
@@ -143,7 +144,7 @@ def format_pick_message_fa(p: dict[str, Any], f: dict[str, Any] | None = None) -
         warn.append("قیمت در ساعت گذشته قبلاً شدید حرکت کرده")
     lines += ["", "<b>⚠️ حواستان باشد</b>", *[f"• {escape(w)}" for w in warn], "• استاپ برنامه خروج است: اگر قیمت به آن برسد ایده اشتباه بوده.",
               "• هدف‌ها آماری‌اند و از پیک‌های قبلی یاد گرفته شده‌اند، نه وعده.", f"• مدل نسخه {p.get('model_version', 0)}: رادار این پیک را با کندل‌های واقعی بررسی می‌کند و نتیجه را همین‌جا می‌گوید.", "",
-              f"<code>{escape(p['token_address'])}</code>", token_links(p["chain"], p["token_address"]), "<i>فقط اطلاعات است، توصیه مالی نیست. خودتان هم بررسی کنید.</i>"]
+              f"<code>{escape(p['token_address'])}</code>", token_links(p["chain"], p["token_address"], socials=False), "<i>فقط اطلاعات است، توصیه مالی نیست. خودتان هم بررسی کنید.</i>"]
     return _l(*lines)[:4000]
 
 
@@ -294,13 +295,13 @@ def format_token_alert_fa(alert_type: str, payload: dict[str, Any]) -> str:
         head += f" · <b>{escape(str(symbol or short(address)))}</b>" + (f" <i>{escape(str(chain))}</i>" if chain else "")
     lines = [head, DIVIDER, "📌 <b>چه اتفاقی افتاد</b>", *[f"• {escape(x)}" for x in alert_points_fa(alert_type, payload)]]
     lines += [f"⚠️ {escape(tr(str(w)))}" for w in (payload.get("flags") or [])[:3]]
-    market = market_lines(payload.get("market"), MARKET_LABELS_FA, "📊 <b>بازار</b>")
+    market = market_lines(payload.get("market"), MARKET_LABELS_FA, "📊 <b>بازار</b>", social=token_social(chain, address))
     if market:
         lines += ["", *market]
     lines += ["", f"💡 <b>یعنی چه:</b> {escape(meaning)}"]
     if address:
         lines.append(f"🔎 <b>اول بررسی کنید:</b> /check <code>{escape(address)}</code> (امنیت و هولدرها) · /trades · /chart")
-        lines += ["", f"<code>{escape(address)}</code>", token_links(chain, address)]
+        lines += ["", f"<code>{escape(address)}</code>", token_links(chain, address, socials=not market)]
     lines.append("<i>فقط اطلاعات است، توصیه مالی نیست.</i>")
     return _l(*lines)[:4000]
 
