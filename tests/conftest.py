@@ -68,3 +68,14 @@ def _no_live_market_lookup(monkeypatch):
     async def offline(chain, address):
         return {}
     monkeypatch.setattr(AlertService, "_live_market", staticmethod(offline))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_social_lookups(monkeypatch):
+    """Token messages look up X / website / Telegram links on DexScreener; tests stay offline and start with an empty cache."""
+    from app.services import token_socials
+
+    async def offline(self, chain, addresses):
+        return None
+    monkeypatch.setattr(PublicMarkets, "token_socials", offline)
+    token_socials._cache.clear()

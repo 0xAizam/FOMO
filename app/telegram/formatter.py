@@ -113,13 +113,26 @@ def market_lines(m: dict[str, Any] | None, labels: dict[str, str] | None = None,
     return [title, *out] if out else []
 
 
-def token_links(chain: str | None, address: str | None) -> str:
+def social_line(links: dict[str, str] | None, labels: tuple[str, str, str] = ("X", "Website", "Telegram")) -> str:
+    """🔗 X · Website · Telegram - only the links the token really lists."""
+    links = links or {}
+    parts = [f'<a href="{escape(links[k], quote=True)}">{label}</a>' for k, label in zip(("x", "website", "telegram"), labels, strict=True) if links.get(k)]
+    return "🔗 " + " · ".join(parts) if parts else ""
+
+
+def token_links(chain: str | None, address: str | None, extra: dict[str, str] | None = None, socials: bool = True) -> str:
+    """GMGN / DexScreener links, plus a second line with the token's own X, website and Telegram when they are known
+    (the cache of ``token_socials``, or ``extra`` from a report that already carries them)."""
     if not address:
         return ""
+    from app.services.token_socials import cached
+
     chain = chain or "sol"
     gmgn = f"https://gmgn.ai/{chain}/token/{address}"
     dex = f"https://dexscreener.com/{DEX_CHAINS.get(chain, chain)}/{address}"
-    return f'<a href="{escape(gmgn)}">GMGN</a> · <a href="{escape(dex)}">DexScreener</a>'
+    line = f'<a href="{escape(gmgn)}">GMGN</a> · <a href="{escape(dex)}">DexScreener</a>'
+    extra_line = social_line({**cached(chain, address), **(extra or {})}) if socials else ""
+    return line + "\n" + extra_line if extra_line else line
 
 
 def short(address: str | None) -> str:
@@ -329,6 +342,12 @@ ORIGIN_LABEL = {"bought": "bought", "received": "received", "pool": "pool/LP", "
 VERDICT_ICON = {"danger": "🔴", "caution": "🟡", "clear": "🟢"}
 
 
+def _report_links(report: dict[str, Any]) -> dict[str, str]:
+    from app.services.token_socials import from_gmgn_links
+
+    return from_gmgn_links(report.get("links"))
+
+
 def received_line(m: dict[str, Any]) -> str:
     """Plain-language line about supply that was TRANSFERRED to holders instead of bought by them."""
     pct_received, wallets = m.get("received_pct") or 0, m.get("received_wallets") or 0
@@ -422,7 +441,7 @@ def format_holders(report: dict[str, Any], limit: int = 15) -> str:
         for c in holders.get("clusters", [])[:3]:
             lines.append(f"◆{c['id']}: {c['wallets']} linked wallets hold {c['pct']:.1%}")
     if report.get("address"):
-        lines.append(token_links(chain, report["address"]))
+        lines.append(token_links(chain, report["address"], _report_links(report)))
     return "\n".join(lines)[:4000]
 
 
@@ -697,7 +716,7 @@ def format_inspection(report: dict[str, Any]) -> str:
             lines.append(f"{node['rank']}. <code>{escape(short(node['address']))}</code> {node['pct']:.1%} — {origin}{roles}")
     if report.get("address"):
         lines.append(f"<code>{escape(report['address'])}</code>")
-        lines.append(token_links(chain, report["address"]))
+        lines.append(token_links(chain, report["address"], _report_links(report)))
     return "\n".join(lines)[:4000]
 
 

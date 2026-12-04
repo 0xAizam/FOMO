@@ -19,6 +19,7 @@ from sqlalchemy import select
 from app.config.settings import Settings
 from app.database.models import Alert, WatchlistItem
 from app.services import smart_money as sm
+from app.services import token_socials
 from app.telegram.formatter import (
     TIMEFRAMES,
     format_alert_row,
@@ -464,6 +465,7 @@ class TelegramHub:
             if await guard(message):
                 chain = chain_arg(command)
                 rows = await self._hot(chain)
+                await token_socials.prefetch([(r.get("chain"), r.get("address")) for r in rows[:10]])
                 await message.answer(format_hot_list(rows, "🔥 Hot tokens" + (f" · {chain}" if chain else "")), reply_markup=list_buttons(rows))
 
         @router.message(Command("smart"))
@@ -471,6 +473,7 @@ class TelegramHub:
         async def smart(message: Message, command: CommandObject | None = None) -> None:
             if await guard(message):
                 rows = await self._smart(chain_arg(command))
+                await token_socials.prefetch([(r.get("chain"), r.get("address")) for r in rows[:10]])
                 await message.answer(format_smart_list(rows), reply_markup=list_buttons(rows))
 
         @router.message(Command("wallets"))
@@ -497,7 +500,7 @@ class TelegramHub:
                 lines.append(
                     f"{icon} {t['side'].upper()} <b>{t['token_symbol'] or short(t['token_address'])}</b> "
                     f"({t['chain']}) {money(t['amount_usd'])} · {t['source']} · "
-                    f"{token_links(t['chain'], t['token_address'])}"
+                    f"{token_links(t['chain'], t['token_address'], socials=False)}"
                 )
             await message.answer("\n".join(lines))
 
@@ -586,6 +589,7 @@ class TelegramHub:
                 if a.get("ok"):
                     lines.append(f"<b>{res}</b>: " + escape_html("; ".join(a["notes"][:4])))
             lines.append("<i>Description of the candles only, not a prediction or advice.</i>")
+            await token_socials.prefetch([(found["chain"], found["address"])])
             lines.append(token_links(found["chain"], found["address"]))
             await message.answer("\n".join(lines)[:4000], reply_markup=token_buttons(found["chain"], found["address"]))
 
@@ -875,7 +879,7 @@ class TelegramHub:
                 payload = item.payload or {}
                 lines.append(
                     f"• <b>{item.symbol or short(item.address)}</b> ({item.chain}) "
-                    f"{money(payload.get('market_cap_usd'))} · {token_links(item.chain, item.address)}"
+                    f"{money(payload.get('market_cap_usd'))} · {token_links(item.chain, item.address, socials=False)}"
                 )
             await message.answer("\n".join(lines))
 

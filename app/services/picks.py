@@ -354,9 +354,11 @@ async def _announce(notifier: Any, picks: list[Pick], kind: str) -> None:
     """Send each new pick (full evidence) or result to the Telegram hub. A failed send never affects the stored pick."""
     if notifier is None:
         return
+    from app.services import token_socials
     from app.telegram.formatter import format_pick_message, format_pick_result
     from app.telegram.formatter_fa import format_pick_message_fa, format_pick_result_fa
 
+    await token_socials.prefetch([(p.chain, p.token_address) for p in picks])
     for p in picks:
         try:
             d = pick_dict(p, full=True)

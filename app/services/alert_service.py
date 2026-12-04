@@ -39,6 +39,11 @@ class AlertService:
                 if getattr(self.notifier, "supports_buttons", False) and payload.get("address") and payload.get("chain"):
                     extra["token"] = (payload["chain"], payload["address"])      # Check / Holders / Trades / chart buttons
                 await self._fill_market(session, payload)
+                from app.services import (
+                    token_socials,  # X / website / Telegram links for the message
+                )
+
+                await token_socials.prefetch([(payload.get("chain"), payload.get("address"))])
                 alert.payload = dict(payload)   # keep the market figures that were sent
                 if "fa" in inspect.signature(self.notifier.send).parameters:              # Persian copy for chats set to /lang fa
                     extra["fa"] = format_token_alert_fa(alert_type, payload)

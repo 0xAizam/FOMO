@@ -232,6 +232,25 @@ class PublicMarkets:
         pools = await self.gecko_token_pools(chain, address) if chain in GECKO_NETWORKS else None
         return max(pools, key=lambda r: r.get("liquidity_usd") or 0) if pools else None
 
+    async def token_socials(self, chain: str, addresses: list[str]) -> dict[str, dict[str, str]] | None:
+        """X / website / Telegram links per token (lower-case address -> links) from DexScreener's pair info.
+        None when the chain is unknown to DexScreener or the request failed (so the caller does not cache a miss)."""
+        from app.services.token_socials import from_dexscreener_info
+
+        dex_chain = DEXSCREENER_CHAINS.get(chain)
+        if not dex_chain or not addresses:
+            return None
+        pairs = await self._get(f"{DEXSCREENER_BASE}/tokens/v1/{dex_chain}/{','.join(addresses[:30])}")
+        if not isinstance(pairs, list):
+            return None
+        out: dict[str, dict[str, str]] = {}
+        for pair in pairs:
+            address = str((pair.get("baseToken") or {}).get("address") or "").lower()
+            links = from_dexscreener_info(pair.get("info"))
+            if address and links and len(links) > len(out.get(address, {})):
+                out[address] = links
+        return out
+
     async def _find_token_gecko(self, address: str) -> dict[str, Any] | None:
         """Failover identification through GeckoTerminal's pool search (same result shape as DexScreener's)."""
         payload = await self._get(f"{GECKO_BASE}/search/pools", query=address)

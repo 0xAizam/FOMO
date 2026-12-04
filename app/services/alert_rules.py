@@ -110,6 +110,21 @@ async def _hot_context(session: AsyncSession, cache: dict, chain: str, token: st
 
 
 async def events_for(session: AsyncSession, rule: AlertRule, now: datetime) -> list[Event]:
+    """The rule's events with their texts. The texts carry each token's X / website / Telegram links, which are read from a cache:
+    when the first pass finds tokens whose links are not cached yet, they are fetched and the texts are built once more."""
+    from app.services import token_socials
+
+    events = await _build_events(session, rule, now)
+    pairs = [(e.chain, e.token) for e in events if e.chain and e.token]
+    if pairs and any(not token_socials.cached(c, t) for c, t in pairs):
+        before = {(c, t): token_socials.cached(c, t) for c, t in pairs}
+        await token_socials.prefetch(pairs)
+        if any(token_socials.cached(c, t) != before[(c, t)] for c, t in pairs):
+            events = await _build_events(session, rule, now)
+    return events
+
+
+async def _build_events(session: AsyncSession, rule: AlertRule, now: datetime) -> list[Event]:
     params = rule.params or {}
     since, kind = _aware(rule.created_at), rule.kind
     cache: dict = {}
