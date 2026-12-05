@@ -444,3 +444,108 @@ def test_generation_skips_a_token_whose_inspection_shows_trapped_traders_or_a_co
     assert copied["created"] == 0 and copied.get("dev_rug") == 1
     clean = env.run(lambda s: run(s, report(entrapment_rate=0.1)))
     assert clean["created"] == 1 and not clean.get("dev_rug")
+
+
+# ---- chart veto, price already ran, smart-money exit
+
+def _ramp(n, price=1.0, vol=100.0, step=0.0):
+    return [{"t": i * 300, "o": price + step * i, "h": price + step * i + 0.01, "l": price + step * i - 0.01, "c": price + step * i, "v": vol} for i in range(n)]
+
+
+def test_chart_veto_names_a_falling_knife_a_volume_dump_and_a_high_on_fading_volume():
+    assert pk.chart_veto(None) == [] and pk.chart_veto(_ramp(30)) == []            # too little to judge / a calm chart
+    knife = _ramp(70, 1.0) + [{"t": 70 * 300 + i * 300, "o": 0.4, "h": 0.41, "l": 0.39, "c": 0.4, "v": 100.0} for i in range(20)]
+    assert any("falling knife" in r for r in pk.chart_veto(knife))
+    dump = _ramp(90)
+    dump[-3:] = [{"t": 87 * 300 + i * 300, "o": 1.0, "h": 1.0, "l": 0.9, "c": 0.9, "v": 400.0} for i in range(3)]
+    assert any("heavy-volume red candle" in r for r in pk.chart_veto(dump))
+    fading = _ramp(90, 1.0, 100.0, step=0.01)
+    for c in fading[-12:]:
+        c["v"] = 10.0
+    assert any("fading volume" in r for r in pk.chart_veto(fading))
+    assert pk.chart_veto(_ramp(90, 1.0, 100.0, step=0.01)) == []                    # a steady climb on steady volume is fine
+
+
+def test_entry_premium_and_the_extra_dev_flags():
+    assert pk.entry_premium(2.0, [(1.0, 1000), (1.0, 1000)]) == pytest.approx(1.0)
+    assert pk.entry_premium(1.0, []) is None and pk.entry_premium(None, [(1.0, 5)]) is None
+    assert any("above where smart money bought" in r for r in pk.gate(good_features(entry_premium=1.2)))
+    assert pk.gate(good_features(entry_premium=0.3)) == []
+    assert any("snipers" in r for r in pk.gate(good_features(sniper70_hold_rate=0.45)))
+    assert any("bots" in r for r in pk.gate(good_features(bot_degen_rate=0.9))) and pk.gate(good_features(bot_degen_rate=0.64)) == []
+
+
+def test_smart_exit_needs_several_wallets_and_real_money():
+    assert pk.smart_exit([("a", 5000), ("b", 5000)], 8000) is None                    # two wallets: not an exit
+    assert pk.smart_exit([("a", 100), ("b", 100), ("c", 100)], 8000) is None          # three wallets but dust
+    assert pk.smart_exit([("a", 2000), ("b", 1500), ("c", 1000)], 8000) == {"wallets": 3, "sold_usd": 4500.0}
+    assert pk.smart_exit([("a", 700), ("a", 700), ("b", 700), ("c", 700)], None) == {"wallets": 3, "sold_usd": 2800.0}
+
+
+def test_open_picks_get_one_warning_when_smart_money_sells_and_it_is_stored(env):
+    seed_market(env)
+    sent = []
+
+    class Hub:
+        async def send(self, text, **kw):
+            sent.append((text, kw))
+            return True
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW)
+        pick = (await session.scalars(select(Pick))).one()
+        quiet = await svc.check_smart_exits(session, NOW + timedelta(minutes=10), Hub())
+        for i, w in enumerate(["S1" + "x" * 38, "S2" + "y" * 38, "S3" + "z" * 38]):
+            session.add(SmartMoneyTrade(trade_key=f"exit{i}", chain="sol", source="smartmoney", wallet=w, side="sell", token_address=TOK, token_symbol="PK",
+                                        amount_usd=3000, price_usd=1.0, is_open_or_close=1, traded_at=pick.created_at.replace(tzinfo=UTC) + timedelta(minutes=5 + i)))
+        await session.commit()
+        first = await svc.check_smart_exits(session, NOW + timedelta(minutes=20), Hub())
+        again = await svc.check_smart_exits(session, NOW + timedelta(minutes=30), Hub())
+        return quiet, first, again, (await session.get(Pick, pick.id)).features, (await session.get(Pick, pick.id)).status
+
+    quiet, first, again, features, status = env.run(run)
+    assert (quiet, first, again) == (0, 1, 0) and status == "open"
+    assert features["smart_exit"]["wallets"] == 3 and features["smart_exit"]["sold_usd"] == 9000.0
+    assert len(sent) == 1 and "SMART MONEY IS SELLING" in sent[0][0] and "fa" in sent[0][1] and "اسمارت‌مانی" in sent[0][1]["fa"]
+
+
+def test_generation_skips_a_token_whose_chart_is_a_falling_knife_or_whose_price_doubled(env, monkeypatch):
+    from app.services import inspector
+
+    class Client:
+        def __init__(self, rows):
+            self.rows = rows
+
+        async def market_kline(self, *a, **k):
+            return self.rows
+
+    def gmgn_rows(candles):
+        return [{"time": c["t"] * 1000, "open": c["o"], "high": c["h"], "low": c["l"], "close": c["c"], "volume": c["v"]} for c in candles]
+
+    async def fake(*a, **k):
+        return {"price_usd": 1.0, "dev": {}, "stats": {}, "security": {}, "holders": None,
+                "gate": {"status": "clear", "reasons": []}, "verdict": {"level": "clear", "label": "ok", "reasons": []}}
+
+    monkeypatch.setattr(inspector, "inspect_token", fake)
+    seed_market(env)
+    knife = _ramp(70, 1.0) + [{"t": 70 * 300 + i * 300, "o": 0.4, "h": 0.41, "l": 0.39, "c": 0.4, "v": 100.0} for i in range(20)]
+    out = env.run(lambda s: svc.generate(s, settings(), NOW, client=Client(gmgn_rows(knife))))
+    assert out["created"] == 0 and out.get("chart_veto") == 1
+
+
+def test_replay_shows_what_todays_gates_would_have_refused(env):
+    seed_market(env)
+
+    async def run(session):
+        await svc.generate(session, settings(), NOW)
+        good = (await session.scalars(select(Pick))).one()
+        good.status, good.win, good.result, good.realised_return = "closed", True, "target1", 0.22
+        bad = Pick(chain="sol", token_address="Bad" + "1" * 38, token_symbol="BAD", created_at=NOW, score=60, entry_price=1, target1=1.25, target2=1.6, stop=0.82,
+                   horizon_hours=48, status="closed", result="stopped", win=False, realised_return=-0.21, features=good_features(entrapment_rate=0.6), contributions=[])
+        session.add(bad)
+        await session.commit()
+        return await svc.replay_gates(session)
+
+    out = env.run(run)
+    assert out["all"]["picks"] == 2 and out["kept"] == {"picks": 1, "wins": 1, "win_rate": 1.0, "avg_return": 0.22}
+    assert out["refused"]["wins"] == 0 and out["refused_picks"][0]["symbol"] == "BAD" and "trapped" in out["refused_picks"][0]["reasons"][0]

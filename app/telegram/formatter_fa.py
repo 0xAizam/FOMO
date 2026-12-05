@@ -167,6 +167,17 @@ def format_pick_result_fa(p: dict[str, Any]) -> str:
     return _l(*lines)[:4000]
 
 
+def format_smart_exit_fa(p: dict[str, Any]) -> str:
+    x = (p.get("features") or {}).get("smart_exit") or {}
+    name = escape(str(p.get("symbol") or short(p["token_address"])))
+    return _l(
+        f"⚠️ <b>اسمارت‌مانی دارد می‌فروشد</b> · <b>{name}</b> <i>{escape(p['chain'])}</i>", DIVIDER,
+        f"{x.get('wallets', '?')} ولت اسمارت‌مانی بعد از ساخته شدن این پیک حدود {money(x.get('sold_usd'))} فروختند.",
+        f"ورود <code>{_price(p['entry_price'])}</code> · استاپ <code>{_price(p['stop'])}</code> · هدف ۱ <code>{_price(p['target1'])}</code>", "",
+        "<b>یعنی چه:</b> ولت‌هایی که پیک را خوب نشان می‌دادند دارند خارج می‌شوند. پیک هنوز باز است و استاپ از آن محافظت می‌کند؛ خودتان تصمیم بگیرید زودتر خارج شوید یا نه. رادار ثبت می‌کند این هشدار چند بار درست بوده.",
+        token_links(p["chain"], p["token_address"], socials=False), "<i>فقط اطلاعات است، توصیه مالی نیست.</i>")[:4000]
+
+
 def format_picks_fa(picks: list[dict[str, Any]], record: dict[str, Any], limit: int = 5) -> str:
     lines = ["⭐ <b>پیک‌های رادار</b>", DIVIDER]
     if not picks:

@@ -72,6 +72,9 @@ async def picks_loop(settings, hub, client) -> None:
                         done = await _picks.evaluate_open(session, client, settings, 14, notifier=hub)
                         if done["closed"]:
                             LOGGER.info("Radar picks: %s closed and learned from", done["closed"])
+                        exits = await _picks.check_smart_exits(session, notifier=hub)
+                        if exits:
+                            LOGGER.info("Radar picks: smart money is selling %s open pick(s)", exits)
                     except Exception:
                         await session.rollback()
                         LOGGER.exception("picks evaluation failed; retrying next minute")

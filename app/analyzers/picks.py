@@ -47,6 +47,11 @@ MAX_RUG_RATIO = 0.30                          # GMGN rug_ratio: above this the t
 MAX_DEV_HOLD = 0.10                           # the creator still holds 10%+ of the supply: he can dump it on buyers
 MAX_IMAGE_COPIES = 20                         # the token's image is used by 20+ tokens: a copy-paste project (2 of our 3 Robinhood losses)
 MAX_ENTRAPMENT = 0.40                         # 40%+ of the top traders are stuck at a loss (4 of our 5 stopped picks had it; one winner too)
+MAX_SNIPER_HOLD = 0.15                        # snipers hold 15%+ of the supply (GMGN due-diligence rule; one of our losers had 45%)
+MAX_BOT_SHARE = 0.85                          # 85%+ of the traders are bots: wash-like volume
+MAX_ENTRY_PREMIUM = 1.0                       # the price doubled since smart money bought: the move is over for a latecomer
+VETO_DRAWDOWN = 0.60                          # 60%+ below the last day's high
+EXIT_MIN_WALLETS, EXIT_MIN_USD, EXIT_SHARE = 3, 1_000.0, 0.5   # smart exit: 3+ wallets sold at least $1k and half of what they had bought
 MIN_VOLUME_RATIO = 0.20                       # volume of the last 5 h under 20% of the 5 h before: the crowd already left (GMGN's own test: 5x more common on rugs)
 
 
@@ -62,7 +67,64 @@ def dev_rug_reasons(f: dict[str, Any]) -> list[str]:
         out.append(f"copy-paste project: its image is used by {f['image_dup_count']:.0f} tokens")
     if f.get("entrapment_rate") is not None and f["entrapment_rate"] >= MAX_ENTRAPMENT:
         out.append(f"{f['entrapment_rate']:.0%} of the top traders are trapped at a loss")
+    if f.get("sniper70_hold_rate") is not None and f["sniper70_hold_rate"] >= MAX_SNIPER_HOLD:
+        out.append(f"snipers hold {f['sniper70_hold_rate']:.0%} of the supply")
+    if f.get("bot_degen_rate") is not None and f["bot_degen_rate"] >= MAX_BOT_SHARE:
+        out.append(f"{f['bot_degen_rate']:.0%} of the traders are bots: the volume is not real demand")
+    if f.get("entry_premium") is not None and f["entry_premium"] >= MAX_ENTRY_PREMIUM:
+        out.append(f"the price is already {f['entry_premium']:+.0%} above where smart money bought")
     return out
+
+
+def chart_veto(candles: list[dict[str, float]] | None) -> list[str]:
+    """Reasons the last day of candles says "do not enter now" (15-minute bars from the 5-minute candles). Empty when it looks fine or
+    there are too few candles to judge. Rules follow GMGN's chart-pattern read: a falling knife, a volume-backed dump, a high on fading volume."""
+    bars = _bars(candles, 3)
+    if len(bars) < 24:
+        return []
+    window = bars[-96:]
+    high = max(b["h"] for b in window)
+    last = window[-1]
+    out = []
+    if high > 0 and (high - last["c"]) / high > VETO_DRAWDOWN:
+        out.append(f"down {(high - last['c']) / high:.0%} from its recent high: a falling knife")
+    avg_vol = sum(b["v"] for b in window[-21:-1]) / 20
+    if avg_vol > 0 and last["v"] / avg_vol > 3 and last["c"] < last["o"]:
+        out.append("the last 15 minutes were a heavy-volume red candle: a dump in progress")
+    recent_v, before_v = sum(b["v"] for b in window[-4:]) / 4, avg_vol
+    if high > 0 and last["c"] >= 0.98 * high and before_v > 0 and recent_v / before_v < 0.5:
+        out.append("a new high on fading volume: the buyers are thinning out")
+    return out
+
+
+def _bars(candles: list[dict[str, float]] | None, bucket: int) -> list[dict[str, float]]:
+    if not candles:
+        return []
+    start = len(candles) % bucket
+    bars = []
+    for i in range(start, len(candles) - bucket + 1, bucket):
+        grp = candles[i:i + bucket]
+        bars.append({"o": grp[0]["o"], "h": max(c["h"] for c in grp), "l": min(c["l"] for c in grp), "c": grp[-1]["c"], "v": sum(c.get("v", 0.0) for c in grp)})
+    return bars
+
+
+def entry_premium(entry: float | None, buys: list[tuple[float, float]]) -> float | None:
+    """How far the entry price is above the average price smart money paid (weighted by dollars). ``None`` when unknown."""
+    total = sum(usd for _, usd in buys)
+    if not entry or total <= 0:
+        return None
+    cost = sum(price * usd for price, usd in buys) / total
+    return entry / cost - 1 if cost > 0 else None
+
+
+def smart_exit(sells: list[tuple[str, float]], bought_usd: float | None) -> dict[str, Any] | None:
+    """Several smart-money wallets selling an open pick's token: ``sells`` are (wallet, usd) after the pick was made."""
+    wallets = {w for w, usd in sells if usd and usd > 0}
+    total = sum(usd for _, usd in sells if usd)
+    floor = max(EXIT_MIN_USD, EXIT_SHARE * (bought_usd or 0))
+    if len(wallets) >= EXIT_MIN_WALLETS and total >= floor:
+        return {"wallets": len(wallets), "sold_usd": round(total, 2)}
+    return None
 
 
 def volume_ratio(candles: list[dict[str, float]] | None, bucket: int = 3, window: int = 20) -> float | None:

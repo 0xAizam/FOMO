@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analyzers import picks as pk
 from app.config.settings import Settings
-from app.database.models import Pick
+from app.database.models import Pick, SmartMoneyTrade
 from app.providers.gmgn import GmgnClient, GmgnProviderError
 from app.services import intelligence as intel
 from app.services import token_history, trader_db
@@ -61,8 +61,17 @@ def dev_features(report: dict[str, Any]) -> dict[str, Any]:
         "creator_hold_rate": _f(stats.get("creator_hold_rate")), "entrapment_rate": _f(stats.get("entrapment_rate")),
         "image_dup_count": _f(dev.get("image_dup_count")), "creator_created_count": _f(dev.get("created_count")),
         "creator_status": dev.get("status"), "dev_cto": dev.get("cto"), "rug_ratio": _f(sec.get("rug_ratio")),
+        "sniper70_hold_rate": _f(stats.get("sniper70_hold_rate")), "bot_degen_rate": _f(stats.get("bot_degen_rate")),
     }
     return {k: v for k, v in found.items() if v is not None}
+
+
+async def smart_buys(session: AsyncSession, chain: str, token: str, now: datetime, hours: int = 24) -> list[tuple[float, float]]:
+    """(price, usd) of the smart-money / KOL buys of this token in the last day: what the smart wallets paid."""
+    rows = (await session.execute(select(SmartMoneyTrade.price_usd, SmartMoneyTrade.amount_usd).where(
+        SmartMoneyTrade.chain == chain, SmartMoneyTrade.token_address == token, SmartMoneyTrade.side == "buy",
+        SmartMoneyTrade.traded_at >= now - timedelta(hours=hours), SmartMoneyTrade.traded_at <= now))).all()
+    return [(float(price), float(usd)) for price, usd in rows if price and usd and float(price) > 0 and float(usd) > 0]
 
 
 async def build_features(session: AsyncSession, row: dict[str, Any], consensus: dict[str, Any], good: set[str], now: datetime) -> dict[str, Any]:
@@ -165,6 +174,9 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
         else:
             stats["stale_price"] = stats.get("stale_price", 0) + 1
             continue
+        premium = pk.entry_premium(f["entry_price"], await smart_buys(session, f["chain"], f["token_address"], now))
+        if premium is not None:
+            f["entry_premium"] = round(premium, 3)
         if pk.gate(f):
             stats["blocked"] += 1
             if pk.dev_rug_reasons(f):
@@ -182,6 +194,11 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
                                                                       since=int((now - timedelta(hours=24)).timestamp()), until=int(now.timestamp())))
             except GmgnProviderError as exc:
                 LOGGER.debug("pick candles unavailable: %s", exc)
+        veto = pk.chart_veto(candles)
+        if veto:   # the chart itself says "not now"
+            stats["chart_veto"] = stats.get("chart_veto", 0) + 1
+            LOGGER.info("pick skipped %s: %s", f.get("symbol") or f["token_address"][:8], "; ".join(veto))
+            continue
         ratio = pk.volume_ratio(candles)
         f["volume_ratio"] = None if ratio is None else round(ratio, 2)
         if ratio is not None and ratio < pk.MIN_VOLUME_RATIO:   # the crowd already left this token
@@ -274,6 +291,43 @@ async def evaluate_open(session: AsyncSession, client: GmgnClient, settings: Set
         await relearn(session, now)
         await _announce(notifier, just_closed, "result")
     return {"requests": requests, "closed": closed}
+
+
+async def check_smart_exits(session: AsyncSession, now: datetime | None = None, notifier: Any = None) -> int:
+    """Warn once when several smart-money wallets sell the token of a still-open pick. The pick is not closed (its result stays the
+    chart's verdict); the warning and what the wallets sold are stored with it, so the radar can later measure how often it was right."""
+    now = now or datetime.now(UTC)
+    warned: list[Pick] = []
+    for p in (await session.scalars(select(Pick).where(Pick.status == "open"))).all():
+        if (p.features or {}).get("smart_exit"):
+            continue
+        rows = (await session.execute(select(SmartMoneyTrade.wallet, SmartMoneyTrade.amount_usd).where(
+            SmartMoneyTrade.chain == p.chain, SmartMoneyTrade.token_address == p.token_address, SmartMoneyTrade.side == "sell",
+            SmartMoneyTrade.traded_at > _aware(p.created_at)))).all()
+        found = pk.smart_exit([(w, float(usd or 0)) for w, usd in rows], (p.features or {}).get("buy_usd"))
+        if found:
+            p.features = {**(p.features or {}), "smart_exit": {**found, "at": now.isoformat()}}
+            warned.append(p)
+    if warned:
+        await session.commit()
+        await _announce(notifier, warned, "exit")
+    return len(warned)
+
+
+async def replay_gates(session: AsyncSession) -> dict[str, Any]:
+    """Today's gates applied to every judged pick with the facts stored at its creation: which picks they would have refused and what
+    those picks did. Facts a pick did not store (older picks have no developer data) are simply not judged. Use it before trusting a new gate."""
+    rows = (await session.scalars(select(Pick).where(Pick.status == "closed", Pick.win.is_not(None)).order_by(Pick.id))).all()
+
+    def summary(items: list[Pick]) -> dict[str, Any]:
+        wins = sum(1 for p in items if p.win)
+        returns = [float(p.realised_return) for p in items if p.realised_return is not None]
+        return {"picks": len(items), "wins": wins, "win_rate": round(wins / len(items), 3) if items else None,
+                "avg_return": round(sum(returns) / len(returns), 4) if returns else None}
+
+    refused = {p.id: pk.gate(p.features or {}) for p in rows}
+    return {"all": summary(rows), "kept": summary([p for p in rows if not refused[p.id]]), "refused": summary([p for p in rows if refused[p.id]]),
+            "refused_picks": [{"id": p.id, "symbol": p.token_symbol, "result": p.result, "reasons": refused[p.id]} for p in rows if refused[p.id]]}
 
 
 def apply_evaluation(p: Pick, candles: list[dict[str, float]], resolution: int, now: datetime) -> bool:
@@ -376,15 +430,22 @@ async def _announce(notifier: Any, picks: list[Pick], kind: str) -> None:
     if notifier is None:
         return
     from app.services import token_socials
-    from app.telegram.formatter import format_pick_message, format_pick_result
-    from app.telegram.formatter_fa import format_pick_message_fa, format_pick_result_fa
+    from app.telegram.formatter import format_pick_message, format_pick_result, format_smart_exit
+    from app.telegram.formatter_fa import (
+        format_pick_message_fa,
+        format_pick_result_fa,
+        format_smart_exit_fa,
+    )
 
     await token_socials.prefetch([(p.chain, p.token_address) for p in picks])
     for p in picks:
         try:
             d = pick_dict(p, full=True)
-            text = format_pick_message(d, d["features"]) if kind == "new" else format_pick_result(d)
-            fa = format_pick_message_fa(d, d["features"]) if kind == "new" else format_pick_result_fa(d)
+            if kind == "exit":
+                text, fa = format_smart_exit(d), format_smart_exit_fa(d)
+            else:
+                text = format_pick_message(d, d["features"]) if kind == "new" else format_pick_result(d)
+                fa = format_pick_message_fa(d, d["features"]) if kind == "new" else format_pick_result_fa(d)
             await notifier.send(text, html=True, token=(p.chain, p.token_address), fa=fa)
         except Exception:
             LOGGER.exception("could not announce pick %s", p.id)

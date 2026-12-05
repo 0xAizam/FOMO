@@ -622,6 +622,19 @@ def format_history(data: dict[str, Any], limit: int = 10) -> str:
     return "\n".join(lines)[:4000]
 
 
+def format_smart_exit(p: dict[str, Any]) -> str:
+    """Warning: several smart-money wallets are selling the token of a pick that is still open."""
+    x = (p.get("features") or {}).get("smart_exit") or {}
+    name = escape(str(p.get("symbol") or short(p["token_address"])))
+    return "\n".join([
+        f"⚠️ <b>SMART MONEY IS SELLING</b> · <b>{name}</b> <i>{escape(p['chain'])}</i>", DIVIDER,
+        f"{x.get('wallets', '?')} smart-money wallets sold about {money(x.get('sold_usd'))} after this pick was made.",
+        f"Entry <code>{_price(p['entry_price'])}</code> · stop <code>{_price(p['stop'])}</code> · target 1 <code>{_price(p['target1'])}</code>",
+        "", "<b>What this means:</b> the wallets that made the pick look good are leaving. The pick is still open and the stop still protects it; "
+        "decide yourself whether to leave early. The radar records how often this warning was right.",
+        token_links(p["chain"], p["token_address"], socials=False), "<i>Information only, not financial advice.</i>"])[:4000]
+
+
 def format_picks(picks: list[dict[str, Any]], record: dict[str, Any], limit: int = 5) -> str:
     """The open picks (compact) and the radar's track record."""
     lines = ["⭐ <b>RADAR PICKS</b>", DIVIDER]
