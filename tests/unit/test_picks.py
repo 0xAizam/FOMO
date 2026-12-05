@@ -393,11 +393,18 @@ def test_too_volatile_or_poor_reward_risk_charts_are_rejected():
 # ---- rug and developer filter
 
 def test_rug_and_developer_red_flags_block_and_missing_data_never_does():
-    assert pk.dev_rug_reasons({}) == [] and pk.gate(good_features(rug_ratio=0.05, creator_hold_rate=0.0, image_dup_count=3, entrapment_rate=0.2)) == []
-    for field, value, word in (("rug_ratio", 0.35, "rug"), ("creator_hold_rate", 0.12, "developer"), ("image_dup_count", 23, "copy-paste"), ("entrapment_rate", 0.55, "trapped")):
+    assert pk.dev_rug_reasons({}) == [] and pk.gate(good_features(rug_ratio=0.05, creator_hold_rate=0.0)) == []
+    for field, value, word in (("rug_ratio", 0.35, "rug"), ("creator_hold_rate", 0.12, "developer")):
         reasons = pk.gate(good_features(**{field: value}))
         assert len(reasons) == 1 and word in reasons[0]
-    assert len(pk.dev_rug_reasons({"rug_ratio": 0.9, "creator_hold_rate": 0.5, "image_dup_count": 50, "entrapment_rate": 0.9})) == 4
+    assert len(pk.dev_rug_reasons({"rug_ratio": 0.9, "creator_hold_rate": 0.5})) == 2
+
+
+def test_unproven_warnings_are_flagged_but_never_block():
+    assert pk.shadow_flags({}) == []
+    f = {"image_dup_count": 50, "entrapment_rate": 0.9, "sniper70_hold_rate": 0.5, "bot_degen_rate": 0.95, "entry_premium": 3.0, "volume_ratio": 0.05}
+    assert len(pk.shadow_flags(f)) == 6
+    assert pk.gate(good_features(**f)) == []
 
 
 def test_volume_ratio_compares_the_last_hours_with_the_hours_before_and_needs_enough_candles():
@@ -419,7 +426,7 @@ def test_developer_facts_come_from_the_inspection_report_and_only_the_ones_retur
     assert svc.dev_features({}) == {}
 
 
-def test_generation_skips_a_token_whose_inspection_shows_trapped_traders_or_a_collapsing_volume(env, monkeypatch):
+def test_generation_records_unproven_warnings_on_the_pick_without_blocking(env, monkeypatch):
     from app.services import inspector
 
     class Client:
@@ -438,12 +445,14 @@ def test_generation_skips_a_token_whose_inspection_shows_trapped_traders_or_a_co
         monkeypatch.setattr(inspector, "inspect_token", fake)
         return await svc.generate(session, settings(), NOW, client=Client())
 
-    trapped = env.run(lambda s: run(s, report(entrapment_rate=0.6)))
-    assert trapped["created"] == 0 and trapped.get("dev_rug") == 1
-    copied = env.run(lambda s: run(s, report(dev={"image_dup_count": 40})))
-    assert copied["created"] == 0 and copied.get("dev_rug") == 1
-    clean = env.run(lambda s: run(s, report(entrapment_rate=0.1)))
-    assert clean["created"] == 1 and not clean.get("dev_rug")
+    trapped = env.run(lambda s: run(s, report(entrapment_rate=0.6, dev={"image_dup_count": 40})))
+    assert trapped["created"] == 1 and not trapped.get("dev_rug")
+
+    async def stored(session):
+        return (await session.scalars(select(Pick))).one().features.get("shadow_flags")
+
+    flags = env.run(stored)
+    assert any("trapped" in x for x in flags) and any("copy-paste" in x for x in flags)
 
 
 # ---- chart veto, price already ran, smart-money exit
@@ -469,10 +478,10 @@ def test_chart_veto_names_a_falling_knife_a_volume_dump_and_a_high_on_fading_vol
 def test_entry_premium_and_the_extra_dev_flags():
     assert pk.entry_premium(2.0, [(1.0, 1000), (1.0, 1000)]) == pytest.approx(1.0)
     assert pk.entry_premium(1.0, []) is None and pk.entry_premium(None, [(1.0, 5)]) is None
-    assert any("above where smart money bought" in r for r in pk.gate(good_features(entry_premium=1.2)))
-    assert pk.gate(good_features(entry_premium=0.3)) == []
-    assert any("snipers" in r for r in pk.gate(good_features(sniper70_hold_rate=0.45)))
-    assert any("bots" in r for r in pk.gate(good_features(bot_degen_rate=0.9))) and pk.gate(good_features(bot_degen_rate=0.64)) == []
+    assert any("above where smart money bought" in r for r in pk.shadow_flags({"entry_premium": 1.2}))
+    assert pk.shadow_flags({"entry_premium": 0.3}) == []
+    assert any("snipers" in r for r in pk.shadow_flags({"sniper70_hold_rate": 0.45}))
+    assert any("bots" in r for r in pk.shadow_flags({"bot_degen_rate": 0.9})) and pk.shadow_flags({"bot_degen_rate": 0.64}) == []
 
 
 def test_smart_exit_needs_several_wallets_and_real_money():
@@ -530,7 +539,7 @@ def test_generation_skips_a_token_whose_chart_is_a_falling_knife_or_whose_price_
     seed_market(env)
     knife = _ramp(70, 1.0) + [{"t": 70 * 300 + i * 300, "o": 0.4, "h": 0.41, "l": 0.39, "c": 0.4, "v": 100.0} for i in range(20)]
     out = env.run(lambda s: svc.generate(s, settings(), NOW, client=Client(gmgn_rows(knife))))
-    assert out["created"] == 0 and out.get("chart_veto") == 1
+    assert out["created"] == 1 and not out.get("chart_veto")   # the chart veto only warns: it is stored on the pick, it does not block
 
 
 def test_replay_shows_what_todays_gates_would_have_refused(env):
@@ -541,11 +550,11 @@ def test_replay_shows_what_todays_gates_would_have_refused(env):
         good = (await session.scalars(select(Pick))).one()
         good.status, good.win, good.result, good.realised_return = "closed", True, "target1", 0.22
         bad = Pick(chain="sol", token_address="Bad" + "1" * 38, token_symbol="BAD", created_at=NOW, score=60, entry_price=1, target1=1.25, target2=1.6, stop=0.82,
-                   horizon_hours=48, status="closed", result="stopped", win=False, realised_return=-0.21, features=good_features(entrapment_rate=0.6), contributions=[])
+                   horizon_hours=48, status="closed", result="stopped", win=False, realised_return=-0.21, features=good_features(creator_hold_rate=0.5), contributions=[])
         session.add(bad)
         await session.commit()
         return await svc.replay_gates(session)
 
     out = env.run(run)
     assert out["all"]["picks"] == 2 and out["kept"] == {"picks": 1, "wins": 1, "win_rate": 1.0, "avg_return": 0.22}
-    assert out["refused"]["wins"] == 0 and out["refused_picks"][0]["symbol"] == "BAD" and "trapped" in out["refused_picks"][0]["reasons"][0]
+    assert out["refused"]["wins"] == 0 and out["refused_picks"][0]["symbol"] == "BAD" and "developer" in out["refused_picks"][0]["reasons"][0]

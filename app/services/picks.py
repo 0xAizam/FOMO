@@ -194,17 +194,11 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
                                                                       since=int((now - timedelta(hours=24)).timestamp()), until=int(now.timestamp())))
             except GmgnProviderError as exc:
                 LOGGER.debug("pick candles unavailable: %s", exc)
-        veto = pk.chart_veto(candles)
-        if veto:   # the chart itself says "not now"
-            stats["chart_veto"] = stats.get("chart_veto", 0) + 1
-            LOGGER.info("pick skipped %s: %s", f.get("symbol") or f["token_address"][:8], "; ".join(veto))
-            continue
         ratio = pk.volume_ratio(candles)
         f["volume_ratio"] = None if ratio is None else round(ratio, 2)
-        if ratio is not None and ratio < pk.MIN_VOLUME_RATIO:   # the crowd already left this token
-            stats["volume_collapse"] = stats.get("volume_collapse", 0) + 1
-            LOGGER.info("pick skipped %s: volume fell to %.0f%% of the 5 hours before", f.get("symbol") or f["token_address"][:8], ratio * 100)
-            continue
+        f["shadow_flags"] = [*pk.shadow_flags(f), *[f"chart: {r}" for r in pk.chart_veto(candles)]]   # recorded, not blocking
+        if f["shadow_flags"]:
+            LOGGER.info("pick %s created with unproven warnings (not blocking): %s", f.get("symbol") or f["token_address"][:8], "; ".join(f["shadow_flags"]))
         planned = pk.plan_levels(f["entry_price"], f.get("risk_score"), model, candles)
         learned = {k: planned["baseline"][k] for k in ("target1", "target2", "stop")}
         chart = None if planned.get("reject") or planned["evidence"]["method"] != "chart" else {k: planned[k] for k in ("target1", "target2", "stop")}

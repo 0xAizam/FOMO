@@ -56,13 +56,22 @@ MIN_VOLUME_RATIO = 0.20                       # volume of the last 5 h under 20%
 
 
 def dev_rug_reasons(f: dict[str, Any]) -> list[str]:
-    """Rug and developer red flags. A missing field never blocks (and never passes): it is simply not judged."""
+    """Rug and developer red flags that always block (they are risks by themselves, no statistics needed).
+    A missing field never blocks (and never passes): it is simply not judged."""
     out = []
     rug = f.get("rug_ratio")
     if rug is not None and rug >= MAX_RUG_RATIO:
         out.append(f"rug risk: GMGN rug_ratio {rug:.2f}")
     if f.get("creator_hold_rate") is not None and f["creator_hold_rate"] >= MAX_DEV_HOLD:
         out.append(f"the developer still holds {f['creator_hold_rate']:.0%} of the supply")
+    return out
+
+
+def shadow_flags(f: dict[str, Any]) -> list[str]:
+    """Warning signs whose threshold is NOT proven on our own results. They do not block a pick: they are stored with it, so after
+    enough picks ``replay_gates`` can show whether flagged picks really did worse (our first look was biased: the numbers were
+    measured after the price had already moved, and the chart and volume checks showed no effect on 126 past signals)."""
+    out = []
     if f.get("image_dup_count") is not None and f["image_dup_count"] >= MAX_IMAGE_COPIES:
         out.append(f"copy-paste project: its image is used by {f['image_dup_count']:.0f} tokens")
     if f.get("entrapment_rate") is not None and f["entrapment_rate"] >= MAX_ENTRAPMENT:
@@ -73,13 +82,15 @@ def dev_rug_reasons(f: dict[str, Any]) -> list[str]:
         out.append(f"{f['bot_degen_rate']:.0%} of the traders are bots: the volume is not real demand")
     if f.get("entry_premium") is not None and f["entry_premium"] >= MAX_ENTRY_PREMIUM:
         out.append(f"the price is already {f['entry_premium']:+.0%} above where smart money bought")
+    if f.get("volume_ratio") is not None and f["volume_ratio"] < MIN_VOLUME_RATIO:
+        out.append(f"volume fell to {f['volume_ratio']:.0%} of the hours before")
     return out
 
 
-def chart_veto(candles: list[dict[str, float]] | None) -> list[str]:
+def chart_veto(candles: list[dict[str, float]] | None, bucket: int = 3) -> list[str]:
     """Reasons the last day of candles says "do not enter now" (15-minute bars from the 5-minute candles). Empty when it looks fine or
     there are too few candles to judge. Rules follow GMGN's chart-pattern read: a falling knife, a volume-backed dump, a high on fading volume."""
-    bars = _bars(candles, 3)
+    bars = _bars(candles, bucket)
     if len(bars) < 24:
         return []
     window = bars[-96:]
