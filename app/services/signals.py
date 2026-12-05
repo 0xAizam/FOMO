@@ -180,7 +180,7 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
         # SQLite's write lock all that time ("database is locked" in the picks loop and the chain catalog)
         await session.commit()
     await session.commit()
-    return {"candidates": len(tokens), "created": created, "skipped_risky": skipped_risky}
+    return {"candidates": len(tokens), "created": created, "skipped_risky": skipped_risky, "inspected": inspected}
 
 
 async def evaluate_pending(session: AsyncSession, client: GmgnClient, settings: Settings, budget: int,

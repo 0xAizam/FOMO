@@ -145,7 +145,7 @@ async def hype_loop(client) -> None:
         await asyncio.sleep(600)
 
 
-CYCLE_LIMIT = 1200  # seconds
+CYCLE_LIMIT = 2400  # seconds (a cycle takes 15-20 minutes on the 1-CPU server; the limit only has to catch an await that never returns)
 
 
 async def run() -> None:
@@ -344,9 +344,10 @@ async def run() -> None:
                         try:
                             from app.services import signals as _signals
 
+                            scan_started = time.monotonic()
                             found = await _signals.scan(session, settings, client=gmgn_client)
-                            if found["created"]:
-                                LOGGER.info("Consensus signals: %s new of %s candidate tokens", found["created"], found["candidates"])
+                            LOGGER.info("Signal scan: %s candidate tokens, %s inspected live, %s new signals, %.0f s",
+                                        found["candidates"], found.get("inspected", 0), found["created"], time.monotonic() - scan_started)
                         except Exception:
                             await session.rollback()  # a failed flush must not poison the stages after it
                             LOGGER.exception("signal scan failed; skipping this window")
@@ -440,7 +441,7 @@ async def run() -> None:
             loop_started = time.monotonic()
 
         while True:
-            # Watchdog: one cycle normally takes 5-7 minutes. If it is still running after CYCLE_LIMIT seconds, some await never returned
+            # Watchdog: one cycle normally takes 5-20 minutes. If it is still running after CYCLE_LIMIT seconds, some await never returned
             # (a connection that died with the network). Say where it is stuck, cancel it and start the next cycle instead of freezing
             # every market feed (the hot-token list, and with it the picks, went stale for 1.5 hours once).
             cycle_task = asyncio.ensure_future(cycle())
