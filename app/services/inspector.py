@@ -445,6 +445,15 @@ async def inspect_token(
             "fresh_wallet_rate": _num(stat.get("fresh_wallet_rate")),
             "creator_hold_rate": _num(stat.get("creator_hold_rate")),
             "bundler_trader_rate": _num(stat.get("top_bundler_trader_percentage")),
+            "entrapment_rate": _num(stat.get("top_entrapment_trader_percentage")),   # share of top traders stuck at a loss
+            "sniper70_hold_rate": _num(stat.get("top70_sniper_hold_rate")),
+        },
+        "dev": {   # the creator: what he launched before, whether he still holds, and signs of a copied project
+            "created_count": _num(stat.get("creator_created_count")),
+            "open_count": _num((info.get("dev") or {}).get("creator_open_count")),
+            "status": (info.get("dev") or {}).get("creator_token_status"),
+            "cto": bool((info.get("dev") or {}).get("cto_flag")),
+            "image_dup_count": _num(info.get("image_dup_count")),
         },
         "links": {k: v for k, v in (info.get("link") or {}).items() if k in {"twitter_username", "website", "telegram"} and v},
         "security": {

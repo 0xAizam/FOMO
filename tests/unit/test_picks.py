@@ -388,3 +388,59 @@ def test_the_chart_levels_take_over_only_when_they_won_more_often_on_our_own_pic
 def test_too_volatile_or_poor_reward_risk_charts_are_rejected():
     wild = pk.plan_levels(1.0, 10, None, _chart([1.0 + (0.3 if i % 2 else -0.3) for i in range(30)] + [1.0], spread=0.05))
     assert "too volatile" in wild["reject"] and wild["target1"] == pytest.approx(1.25)      # the learned levels remain available
+
+
+# ---- rug and developer filter
+
+def test_rug_and_developer_red_flags_block_and_missing_data_never_does():
+    assert pk.dev_rug_reasons({}) == [] and pk.gate(good_features(rug_ratio=0.05, creator_hold_rate=0.0, image_dup_count=3, entrapment_rate=0.2)) == []
+    for field, value, word in (("rug_ratio", 0.35, "rug"), ("creator_hold_rate", 0.12, "developer"), ("image_dup_count", 23, "copy-paste"), ("entrapment_rate", 0.55, "trapped")):
+        reasons = pk.gate(good_features(**{field: value}))
+        assert len(reasons) == 1 and word in reasons[0]
+    assert len(pk.dev_rug_reasons({"rug_ratio": 0.9, "creator_hold_rate": 0.5, "image_dup_count": 50, "entrapment_rate": 0.9})) == 4
+
+
+def test_volume_ratio_compares_the_last_hours_with_the_hours_before_and_needs_enough_candles():
+    def bars(volumes):   # 5-minute candles, 3 per 15-minute bar
+        return [{"t": i * 300, "o": 1, "h": 1, "l": 1, "c": 1, "v": v / 3} for i, v in enumerate(x for x in volumes for _ in range(3))]
+
+    assert pk.volume_ratio(bars([100] * 20 + [10] * 20)) == pytest.approx(0.1)
+    assert pk.volume_ratio(bars([100] * 20 + [100] * 20)) == pytest.approx(1.0)
+    assert pk.volume_ratio(bars([100] * 30)) is None and pk.volume_ratio([]) is None and pk.volume_ratio(None) is None
+    assert pk.volume_ratio(bars([0] * 20 + [5] * 20)) is None                  # nothing before: no ratio
+
+
+def test_developer_facts_come_from_the_inspection_report_and_only_the_ones_returned():
+    report = {"dev": {"created_count": 12, "image_dup_count": 4, "status": "creator_close", "cto": True}, "stats": {"creator_hold_rate": 0.0, "entrapment_rate": 0.3},
+              "security": {"rug_ratio": 0.02}}
+    got = svc.dev_features(report)
+    assert got == {"creator_hold_rate": 0.0, "entrapment_rate": 0.3, "image_dup_count": 4.0, "creator_created_count": 12.0, "creator_status": "creator_close",
+                   "dev_cto": True, "rug_ratio": 0.02}
+    assert svc.dev_features({}) == {}
+
+
+def test_generation_skips_a_token_whose_inspection_shows_trapped_traders_or_a_collapsing_volume(env, monkeypatch):
+    from app.services import inspector
+
+    class Client:
+        async def market_kline(self, *a, **k):
+            return []
+
+    def report(**dev):
+        return {"price_usd": 1.0, "dev": {"image_dup_count": 0, **dev.pop("dev", {})}, "stats": dev, "security": {}, "holders": None,
+                "gate": {"status": "clear", "reasons": []}, "verdict": {"level": "clear", "label": "ok", "reasons": []}}
+
+    seed_market(env)
+
+    async def run(session, payload):
+        async def fake(*a, **k):
+            return payload
+        monkeypatch.setattr(inspector, "inspect_token", fake)
+        return await svc.generate(session, settings(), NOW, client=Client())
+
+    trapped = env.run(lambda s: run(s, report(entrapment_rate=0.6)))
+    assert trapped["created"] == 0 and trapped.get("dev_rug") == 1
+    copied = env.run(lambda s: run(s, report(dev={"image_dup_count": 40})))
+    assert copied["created"] == 0 and copied.get("dev_rug") == 1
+    clean = env.run(lambda s: run(s, report(entrapment_rate=0.1)))
+    assert clean["created"] == 1 and not clean.get("dev_rug")

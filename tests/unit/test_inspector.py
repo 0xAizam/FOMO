@@ -175,3 +175,21 @@ def test_shared_limiter_refuses_a_huge_queue(real_limiter):
     assert reserve(20.0) > 15  # second one waits ~20s: still allowed
     with pytest.raises(GmgnProviderError, match="queue is full"):
         reserve(20.0)
+
+
+async def test_inspect_reports_the_developer_and_trapped_trader_facts(monkeypatch):
+    inspector._cache.clear()
+
+    class Rich(FakeClient):
+        async def token_info(self, chain, address):
+            info = await super().token_info(chain, address)
+            info.update({"image_dup_count": 23, "dev": {"creator_open_count": 3, "creator_token_status": "creator_close", "cto_flag": 1}})
+            info["stat"].update({"creator_created_count": 41, "top_entrapment_trader_percentage": "0.47", "top70_sniper_hold_rate": "0.02"})
+            return info
+
+    report = await inspect_token(Rich(), SETTINGS, SOL)
+    assert report["dev"] == {"created_count": 41, "open_count": 3, "status": "creator_close", "cto": True, "image_dup_count": 23}
+    assert report["stats"]["entrapment_rate"] == pytest.approx(0.47) and report["stats"]["sniper70_hold_rate"] == pytest.approx(0.02)
+    inspector._cache.clear()
+    plain = await inspect_token(FakeClient(), SETTINGS, SOL)
+    assert plain["dev"]["image_dup_count"] is None and plain["stats"]["entrapment_rate"] is None

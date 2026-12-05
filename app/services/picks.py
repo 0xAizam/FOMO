@@ -54,6 +54,17 @@ def _f(value: Any) -> float | None:
         return None
 
 
+def dev_features(report: dict[str, Any]) -> dict[str, Any]:
+    """Rug and developer facts from an inspection report (only the ones GMGN actually returned)."""
+    dev, stats, sec = report.get("dev") or {}, report.get("stats") or {}, report.get("security") or {}
+    found = {
+        "creator_hold_rate": _f(stats.get("creator_hold_rate")), "entrapment_rate": _f(stats.get("entrapment_rate")),
+        "image_dup_count": _f(dev.get("image_dup_count")), "creator_created_count": _f(dev.get("created_count")),
+        "creator_status": dev.get("status"), "dev_cto": dev.get("cto"), "rug_ratio": _f(sec.get("rug_ratio")),
+    }
+    return {k: v for k, v in found.items() if v is not None}
+
+
 async def build_features(session: AsyncSession, row: dict[str, Any], consensus: dict[str, Any], good: set[str], now: datetime) -> dict[str, Any]:
     chain, token = row["chain"], row["address"]
     c = consensus.get("consensus") or {}
@@ -139,6 +150,7 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
                 from app.services.inspector import inspect_token
 
                 report = await inspect_token(client, settings, f["token_address"], f["chain"])
+                f.update({k: v for k, v in dev_features(report).items() if f.get(k) is None})
                 engine = await intel.token_risk_engine(session, report, now)
                 f["risk_score"], f["risk_level"] = engine["overall"], engine["level"]
                 live_price = _f(report.get("price_usd"))
@@ -155,6 +167,9 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
             continue
         if pk.gate(f):
             stats["blocked"] += 1
+            if pk.dev_rug_reasons(f):
+                stats["dev_rug"] = stats.get("dev_rug", 0) + 1
+                LOGGER.info("pick skipped %s: %s", f.get("symbol") or f["token_address"][:8], "; ".join(pk.dev_rug_reasons(f)))
             continue
         scored = pk.score_pick(f, model)
         if scored["score"] < float(model["min_score"]):
@@ -167,6 +182,12 @@ async def generate(session: AsyncSession, settings: Settings, now: datetime | No
                                                                       since=int((now - timedelta(hours=24)).timestamp()), until=int(now.timestamp())))
             except GmgnProviderError as exc:
                 LOGGER.debug("pick candles unavailable: %s", exc)
+        ratio = pk.volume_ratio(candles)
+        f["volume_ratio"] = None if ratio is None else round(ratio, 2)
+        if ratio is not None and ratio < pk.MIN_VOLUME_RATIO:   # the crowd already left this token
+            stats["volume_collapse"] = stats.get("volume_collapse", 0) + 1
+            LOGGER.info("pick skipped %s: volume fell to %.0f%% of the 5 hours before", f.get("symbol") or f["token_address"][:8], ratio * 100)
+            continue
         planned = pk.plan_levels(f["entry_price"], f.get("risk_score"), model, candles)
         learned = {k: planned["baseline"][k] for k in ("target1", "target2", "stop")}
         chart = None if planned.get("reject") or planned["evidence"]["method"] != "chart" else {k: planned[k] for k in ("target1", "target2", "stop")}

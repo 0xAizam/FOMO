@@ -43,9 +43,43 @@ MIN_SMART_BUY_USD = 2_000.0                   # replay: 26% hit rate under $2k o
 MAX_ONE_HOUR_CHANGE = 150.0                  # % - after this the move is already over for a latecomer
 
 
+MAX_RUG_RATIO = 0.30                          # GMGN rug_ratio: above this the token looks like a rug (same line as the safety gate)
+MAX_DEV_HOLD = 0.10                           # the creator still holds 10%+ of the supply: he can dump it on buyers
+MAX_IMAGE_COPIES = 20                         # the token's image is used by 20+ tokens: a copy-paste project (2 of our 3 Robinhood losses)
+MAX_ENTRAPMENT = 0.40                         # 40%+ of the top traders are stuck at a loss (4 of our 5 stopped picks had it; one winner too)
+MIN_VOLUME_RATIO = 0.20                       # volume of the last 5 h under 20% of the 5 h before: the crowd already left (GMGN's own test: 5x more common on rugs)
+
+
+def dev_rug_reasons(f: dict[str, Any]) -> list[str]:
+    """Rug and developer red flags. A missing field never blocks (and never passes): it is simply not judged."""
+    out = []
+    rug = f.get("rug_ratio")
+    if rug is not None and rug >= MAX_RUG_RATIO:
+        out.append(f"rug risk: GMGN rug_ratio {rug:.2f}")
+    if f.get("creator_hold_rate") is not None and f["creator_hold_rate"] >= MAX_DEV_HOLD:
+        out.append(f"the developer still holds {f['creator_hold_rate']:.0%} of the supply")
+    if f.get("image_dup_count") is not None and f["image_dup_count"] >= MAX_IMAGE_COPIES:
+        out.append(f"copy-paste project: its image is used by {f['image_dup_count']:.0f} tokens")
+    if f.get("entrapment_rate") is not None and f["entrapment_rate"] >= MAX_ENTRAPMENT:
+        out.append(f"{f['entrapment_rate']:.0%} of the top traders are trapped at a loss")
+    return out
+
+
+def volume_ratio(candles: list[dict[str, float]] | None, bucket: int = 3, window: int = 20) -> float | None:
+    """Average volume of the last ``window`` bars over the ``window`` before (5-minute candles are grouped into 15-minute bars).
+    ``None`` when there are not enough candles to judge."""
+    if not candles:
+        return None
+    bars = [sum(c.get("v", 0.0) for c in candles[i:i + bucket]) for i in range(len(candles) % bucket, len(candles) - bucket + 1, bucket)]
+    if len(bars) < 2 * window:
+        return None
+    recent, before = sum(bars[-window:]) / window, sum(bars[-2 * window:-window]) / window
+    return recent / before if before > 0 else None
+
+
 def gate(f: dict[str, Any]) -> list[str]:
     """Reasons this token must never be picked, whatever its score."""
-    out = []
+    out = dev_rug_reasons(f)
     if f.get("is_honeypot"):
         out.append("honeypot flag")
     if f.get("is_wash_trading"):
