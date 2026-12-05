@@ -35,6 +35,9 @@ LOGGER = logging.getLogger(__name__)
 MAX_ENTRY_PRICE_AGE = timedelta(minutes=60)
 CLOSE_AFTER = timedelta(days=8)  # a signal still partial after the 7d horizon + slack is closed; unreachable horizons stay empty
 HOT_KEY = "hot_tokens"
+MAX_INSPECTIONS_PER_SCAN = 4        # live GMGN lookups per scan (each is 3 slow CLI calls on a 1-CPU server); the rest wait for the next scan
+RISKY_RECHECK = timedelta(minutes=30)
+_RISKY_UNTIL: dict[tuple[str, str], datetime] = {}   # tokens the risk engine rated critical: no signal is stored for them, so without this they were re-inspected every minute
 
 
 def _signal_plan(first: datetime, now: datetime) -> tuple[str, int, int]:
@@ -89,22 +92,30 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
         return {"candidates": 0, "created": 0}
     now = now or datetime.now(UTC)
     since = now - timedelta(hours=24)
+    # Only a token that 24h of buys by at least ``signal_min_independent`` different wallets can ever reach the signal level: the others
+    # (most of the ~2000 tokens bought in a day) skip the expensive consensus calculation, which used to keep the worker busy for 20+ minutes.
     tokens = (await session.execute(
         select(SmartMoneyTrade.chain, SmartMoneyTrade.token_address).where(
-            SmartMoneyTrade.traded_at >= since, SmartMoneyTrade.side == "buy").distinct())).all()
+            SmartMoneyTrade.traded_at >= since, SmartMoneyTrade.side == "buy")
+        .group_by(SmartMoneyTrade.chain, SmartMoneyTrade.token_address)
+        .having(func.count(func.distinct(SmartMoneyTrade.wallet)) >= settings.signal_min_independent))).all()
     blocked, _ = await load_snapshot(session, SECURITY_KEY)
     blocked = blocked or {}
     hidden = await stock_predicate(session, settings)
     floor = LEVELS.index(settings.signal_min_level)
     created = skipped_risky = 0
+    weight_cache: dict[tuple[str, str], float | None] = {}   # a wallet's weight is the same for every token of this scan
+    inspected = 0
     for chain, token in tokens:
+        if _RISKY_UNTIL.get((chain, token), now) > now:
+            continue
         if (blocked.get(cache_key(chain, token)) or {}).get("status") == "blocked":
             continue
         last = await session.scalar(select(func.max(Signal.detected_at)).where(
             Signal.chain == chain, Signal.token_address == token))
         if last and now - _aware(last) < timedelta(hours=settings.signal_cooldown_hours):
             continue
-        data = await intel.token_consensus(session, chain, token, 24, now)
+        data = await intel.token_consensus(session, chain, token, 24, now, weight_cache=weight_cache)
         c = data["consensus"]
         if hidden(chain, data.get("symbol"), token):
             continue
@@ -119,6 +130,9 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
         sources = ["stored smart-money trades"]
         risk_note = None
         if client is not None:
+            if inspected >= MAX_INSPECTIONS_PER_SCAN:
+                break   # the remaining candidates are handled by the next scan; a long scan used to freeze the whole worker cycle
+            inspected += 1
             try:
                 from app.services.inspector import inspect_token
 
@@ -131,6 +145,7 @@ async def scan(session: AsyncSession, settings: Settings, now: datetime | None =
                 sources += ["gmgn token info", "gmgn token security", "gmgn token holders"]
                 if engine["level"] == "critical":
                     skipped_risky += 1
+                    _RISKY_UNTIL[(chain, token)] = now + RISKY_RECHECK
                     continue
             except Exception as exc:  # the signal is still valid without the live context; say so
                 risk_note = f"live context unavailable ({type(exc).__name__})"

@@ -74,6 +74,9 @@ async def test_critical_risk_gets_no_signal_and_provider_failure_is_reported_not
     async with factory() as s:
         out = await svc.scan(s, SETTINGS, NOW, client=object())
         assert out["created"] == 0 and out["skipped_risky"] == 1
+        again = await svc.scan(s, SETTINGS, NOW, client=object())
+        assert again["skipped_risky"] == 0     # a token rated critical is not inspected again for 30 minutes
+    svc._RISKY_UNTIL.clear()
 
     async def down(client, settings, address, chain=None, holders_limit=100):
         raise RuntimeError("provider down")
@@ -161,3 +164,18 @@ def test_statistics_by_chain_type_false_positives_and_rug_share():
     assert stats["by_chain"]["sol"]["24h"]["win_rate"] == 0.5 and stats["by_chain"]["bsc"]["24h"]["evaluated"] == 1
     assert list(stats["by_signal_type"]) == ["consensus"]
     assert stats["rug_like_share"] == round(1 / 3, 4)                   # one of three drawdowns is <= -80 %
+
+
+async def test_one_scan_inspects_a_limited_number_of_tokens_and_leaves_the_rest_for_the_next_one(factory, monkeypatch):
+    seen = []
+
+    async def ok(client, settings, address, chain=None, holders_limit=100):
+        seen.append(address)
+        return fake_report(risky=True)
+
+    monkeypatch.setattr("app.services.inspector.inspect_token", ok)
+    monkeypatch.setattr(svc, "MAX_INSPECTIONS_PER_SCAN", 1)
+    await seed(factory, rows())
+    async with factory() as s:
+        await svc.scan(s, SETTINGS, NOW, client=object())
+    assert len(seen) <= 1

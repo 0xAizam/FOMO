@@ -79,3 +79,11 @@ def _no_real_social_lookups(monkeypatch):
         return None
     monkeypatch.setattr(PublicMarkets, "token_socials", offline)
     token_socials._cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_signal_scan_memory():
+    """The signal scan remembers tokens rated critical for 30 minutes (module state); every test starts without that memory."""
+    from app.services import signals
+
+    signals._RISKY_UNTIL.clear()

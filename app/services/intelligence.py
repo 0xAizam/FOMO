@@ -101,16 +101,23 @@ async def cluster_map(session: AsyncSession, chain: str) -> dict[str, str]:
 
 # ------------------------------------------------------------------ wallet weights
 
-async def wallet_weights(session: AsyncSession, chain: str, wallets: list[str]) -> dict[str, float | None]:
-    """Weight per wallet from its latest stored 'all' performance and early-entry score (None = unknown)."""
+async def wallet_weights(session: AsyncSession, chain: str, wallets: list[str],
+                         cache: dict[tuple[str, str], float | None] | None = None) -> dict[str, float | None]:
+    """Weight per wallet from its latest stored 'all' performance and early-entry score (None = unknown).
+    ``cache`` lets a loop over many tokens (the signal scan) compute each wallet once."""
     out: dict[str, float | None] = {}
     for address in wallets:
+        if cache is not None and (chain, address) in cache:
+            out[address] = cache[(chain, address)]
+            continue
         perf = await session.scalar(select(WalletPerformance).where(
             WalletPerformance.chain == chain, WalletPerformance.wallet == address, WalletPerformance.window == "all"
         ).order_by(WalletPerformance.computed_at.desc()).limit(1))
         early = (await wallet_entry_summary(session, chain, address)).get("score")
         assessment = (perf.metrics or {}).get("assessment") if perf else None
         out[address] = wallet_weight(assessment, perf.reliability if perf else None, early)
+        if cache is not None:
+            cache[(chain, address)] = out[address]
     return out
 
 
@@ -136,6 +143,7 @@ async def token_trades(session: AsyncSession, chain: str | None, token: str) -> 
 
 async def token_consensus(
     session: AsyncSession, chain: str | None, token: str, window_hours: float, now: datetime | None = None,
+    weight_cache: dict[tuple[str, str], float | None] | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     chain, trades = await token_trades(session, chain, token)
@@ -143,7 +151,7 @@ async def token_consensus(
         return {"chain": chain, "token_address": token, "stored_trades": 0, "consensus": None}
     wallets = sorted({t["wallet"] for t in trades})
     clusters = await cluster_map(session, chain)
-    weights = await wallet_weights(session, chain, wallets)
+    weights = await wallet_weights(session, chain, wallets, weight_cache)
     result = compute_consensus(trades, now, window_hours, weights=weights, cluster_of=clusters)
     return {"chain": chain, "token_address": token, "symbol": next((t["token_symbol"] for t in trades if t["token_symbol"]), None),
             "stored_trades": len(trades), "consensus": result}
